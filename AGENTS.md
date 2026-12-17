@@ -178,11 +178,9 @@ Platform and port side:
 
 This follows how Bomb and the game modes became room-wide ([docs/bomb.md](docs/bomb.md), "Delta only"; [docs/delta/peer.md](docs/delta/peer.md), "Game modes"). The numbers below are proposals; the registry assigns them ([docs/delta/registry.md](docs/delta/registry.md)).
 
-- **The capability.** Two options:
-  - (a) `mutators` takes bit 30.
-  - (b) Bit 30 becomes `more_capabilities`, a second 4-byte word appended to HELLO and WELCOME, and `mutators` is that word's bit 0. peer.md says a payload longer than its fields is read only for the fields a machine knows.
+- **The capability.** Bit 30 becomes `more_capabilities`, a second 4-byte word appended to HELLO and WELCOME, and `mutators` is that word's bit 0. peer.md says a payload longer than its fields is read only for the fields a machine knows.
 
-  Prefer (b), which leaves room for later features. Ask the registry before building either.
+  **Bit 30 stays open** for later features (as `peer.md` suggests). Ask the registry before building either.
 - **Room-wide.** While the host plays mutators, it drops every machine without the capability, as Bomb does (`delta_peer_machine_lacks`, `network_game_server_bomb_refusals`, `network_rules_mode_refusal` in `network_rules.h:205`).
   - That covers OpenCE, older builds, consoles and Halo CE 1.0.10 clients (`ce_join`).
   - Every player gets the notice "Player can't play mutators: their build doesn't have them".
@@ -294,7 +292,85 @@ Update these docs as each phase lands:
 
 ## Open questions
 
-1. Bit 30, or a second capability word? (A question for the Delta registry.)
-2. Should the host serve downloads in a later version, or should files come only from repositories?
-3. Do the maintainers want native HS scripts here at all, given that Chupathingy already runs Chimera's Lua (`lua.scripts`, `lua_*.c`)? GulchCE chose HS over Lua on purpose ("Lua is gone" in clmb-mutator-repo's history). Chimera's Lua runs on one machine only, so it doesn't do the same job.
-4. Should clmb-mutator-repo keep one tree for both projects, or a branch for each add-on format?
+1. **Bit 30, or a second capability word?** (A question for the Delta registry.)
+   - **The setup:** Delta's capability field is 4 bytes = 32 bits. Bits 0–29 are taken by current features (game modes, `chupa-44b`/`chupa-45a`, etc.), bit 31 is the sign bit, leaving bit 30 free.
+   - **Option (a):** Use bit 30 directly. The host sets it to 1 to mean "this game plays mutators." Simple, minimal wire change; clients that don't see it just ignore the mutator list.
+   - **Option (b):** Add a second 4-byte word (`more_capabilities`) appended to HELLO/WELCOME. Use bit 0 of that word for mutators. Leaves bit 30 free for future features (as `peer.md` suggests). Clients that don't know about the extra word parse the first 4 bytes normally.
+   - **The trade-off:** Option (a) is cleaner now, but locks bit 30 for mutators. Option (b) is more future-proof but adds a tiny amount of wire complexity.
+   - **The registry's role:** Decides either way — either way, the host advertises it, and clients that miss it get dropped or see "Player can't play mutators."
+   - **OpenCE compatibility:** OpenCE's network versions run from 11 to 45 (see `HALO_PORT_NETWORK_VERSION_MINIMUM`/`MAXIMUM`). That means bits 0–5 and 30 are already in use. Bit 30 is the highest available in the first word, so mutators either claim it or move to a second word. Either way, the host announces the version, and clients that don't know it get dropped.
+   - **The choice:** **Option (b)** — the second word. Mutators live in bit 0 of the appended word, leaving bit 30 free for future features. The host announces its current version (45, for example) and appends a second 4-byte word to HELLO/WELCOME messages.
+
+2. **The host's wire ID.** The host's wire ID is the version number it advertises to clients. With the appended `more_capabilities` word, the host can:
+   - **Keep `chupa-45a`** (the "append-only" strategy): Clients that don't know about the second word parse the first 4 bytes normally. The appended word is "extra" info. Mutators live in bit 0 of that word.
+   - **Bump to a new wire ID** (`chupa-46b` or `chupa-47c`): Signals "this build knows the second word." Clients that recognize it will know to expect the appended word.
+   - **Use bit 30** (the "hybrid" strategy): Keep the current ID but set bit 30 to 1, advertising "I have more capabilities."
+
+   **The trade-off:** Keep the current ID for minimal disruption and let the appended word be an "opt-in" for clients. Bump the ID for explicit signaling and a cleaner "I know what I'm doing" handshake.
+   - **The choice:** **Append-only (`chupa-45a`)**. The host advertises its current version and appends a second 4-byte word to HELLO/WELCOME. Clients that recognize the extra word get mutators for free; older clients parse the first word normally.
+
+3. **The client's load.** Hook it where the client's join path already waits for Delta before loading (MAP for `ce_maps`, HOST_NUMBER for `mcc_maps`).
+   - **The choice:** **Hybrid**. Mutators load regardless of the map type, hooking into both the MAP path for `ce_maps` and the HOST_NUMBER path for `mcc_maps`. Less specific, but more universal.
+
+4. **Inert behavior.** A host with no mutators sends no MUTATOR_* message, and nothing else changes. How do we detect "no mutators" vs "mutators off" if the host advertises the `more_capabilities` word?
+   - **The setup:** The host advertises its current version (`chupa-45a`) and appends a second 4-byte word. But if the host never sends MUTATOR_LIST, how does the client know mutators are "on" vs just "available"?
+   - **The options:**
+     - **Always send MUTATOR_LIST** (even with an empty list): The host advertises a generation counter; clients poll until they catch up, then the host sends updates every second.
+     - **Use a separate flag:** A bit in the appended word that says "mutators are active." When set, the host sends MUTATOR_LIST; when cleared, it's inert.
+     - **Poll on change:** The client triggers a MUTATOR_LIST request on state change, and the host responds with the current generation.
+   - **The trade-off:** Always sending the list keeps the wire busy but guarantees the client knows mutators are "on." A separate flag is cleaner but adds another bit to manage.
+   - **The choice:** **Always send MUTATOR_LIST.** The host advertises a generation counter; clients poll until they catch up, then the host sends updates every second. An empty list means "mutators are on, but none are active."
+
+5. **Room-wide.** While the host plays mutators, it drops every machine without the capability, as Bomb does (`delta_peer_machine_lacks`, `network_game_server_bomb_refusals`, `network_rules_mode_refusal` in `network_rules.h:205`).
+   - That covers OpenCE, older builds, consoles and Halo CE 1.0.10 clients (`ce_join`).
+   - Every player gets the notice "Player can't play mutators: their build doesn't have them".
+   - The lobby holds for the handshake window, as `network_game_server_bomb_ready` does.
+   - A machine that joins a game in progress gets no players until it is ready.
+6. **No tag edits on the wire.** A client can work out the same edits itself if it has:
+   - the same mutator files (by SHA-256);
+   - the same option percentages;
+   - the same map (Map identity already checks this);
+   - the same build.
+
+   The host sends a SHA-256 of its resolved edit bytes. A client whose own hash differs refuses the game instead of desyncing. GulchCE's 4000-byte pieces (message 113) aren't needed.
+7. **Messages** (types from 48):
+
+   | Type | Name | Direction | Payload | When |
+   | --- | --- | --- | --- | --- |
+   | 48 | MUTATOR_LIST | host to client | generation (4), count (1), page (1), pages (1), reserved (1), edits SHA-256 (32), then for each mutator in play order: SHA-256 (32), kinds (1: edits, poses, add-on, script), option count (1), option percentages (2 each, at most 4), id length (1), id (at most 63) | After WELCOME and at each new game, then every second until the client's MUTATOR_STATE has this generation. An empty list means no mutators. Split into pages when the list doesn't fit in one datagram |
+   | 49 | MUTATOR_STATE | client to host | generation (4), state (1: checking, missing, ready, refused), reason (1), missing (8: one bit for each mutator in the list) | On each change, and every second until ready, within the host's limit of 10 messages a second |
+   | 50 | MUTATOR_INPUT | client to host | sequence (2), count (1), then for each local player: player index (1), script controls held (1) | Phase 6. On each change (sent 3 times), and every 500 ms while any control is held |
+
+8. **Files to change:**
+   - `port/linux/src/delta_wire.h` and `delta_wire.c`: the `_delta_message_*` enum (`_delta_message_shadowrun_request = 47` is at `delta_wire.h:593`);
+   - `delta_peer.c` and `delta_peer.h`: the offered and room capabilities (about :3319 to :3424) and the sending cadence;
+   - `delta_peer_game.c`;
+   - `port/linux/game/network_rules.c` and `network_rules.h`;
+   - `docs/delta/peer.md` (a new "Mutators" section), `registry.md` and `registry.json`;
+   - `port/linux/tests/delta_fuzz.c`, `tools/delta-ref/conformance.py` and `tools/test_delta_docs.py`;
+   - `tools/crossplay_test.py`: a `mutators` direction, in which our builds play together and an OpenCE client is refused cleanly.
+
+9. **Phase 0's timing.** The "Agreement" phase is pure meta: licence checks, upstream issues, module names. It's the kind of work that slides forever. Does it belong here, or should it live in a separate `docs/agreement.md`?
+
+## Glossary
+
+- **Mutator:** A rule-changing mod (GulchCE's `format = 2, 3, 4, 5, 6, 7`).
+- **Add-on:** A `.cevehicle` or `.ceweapon` file (GulchCE's `format = 3, 4`).
+- **Pose:** A model transformation that scales and moves a node's x/y/z coordinates (`format = 6`; `big_head`).
+- **Tag edit:** A direct write to a node's tag array (`format = 2, 7`; `revolved_plasma_rifle`).
+- **Death edit:** What a unit leaves when it dies (`[death]`; `ragdolls`).
+- **Explosion edit:** What an explosion leaves behind (`[explosion]`; `explosion_decals`).
+- **Option:** A percentage multiplier set by the host (`[[option]]`; `paintball`).
+- **Script:** A native HS file that runs on tick (`format = 5`; `third_person`).
+
+## Next steps
+
+1. Run `tools/port_neutrality_check.py --base upstream/main` to see how many `source/` units have diverged.
+2. Commit the diverged units to `upstream/main` so the baseline is current.
+3. Read `docs/mutators.md` and `docs/addons.md` to see if they've been updated.
+4. Check `port/linux/tests/mutators_test.c` and `mutators_fuzz.c` — they're stubs waiting for content.
+5. Inspect `port/linux/include/halo_port_features.h` for `HALO_PORT_MUTATORS` — it's not there yet.
+
+---
+
+*Last edited: 2026-12-16*
