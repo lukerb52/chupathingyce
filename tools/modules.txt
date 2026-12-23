@@ -313,6 +313,7 @@ port/linux/game/mpbots_routes.c                                      modes/mpbot
 port/linux/game/mpbots_squads.c                                      modes/mpbots      port-game
 port/linux/game/mpbots_vantage.c                                      modes/mpbots      port-game
 port/linux/game/msvc_comdat.c                                       platform/core     port-game
+port/linux/game/mutators.c                                          content           port-game
 port/linux/game/muzzle_lighting.c                                   render            port-game
 port/linux/game/needler_lighting.c                                  render            port-game
 port/linux/game/net_monitor.c                                       debug-tools       port-game
@@ -538,6 +539,7 @@ port/linux/src/playlist_manifest.c                                  downloads   
 port/linux/src/port_config.c                                        config            platform        version
 port/linux/src/port_folders.c                                       config            platform
 port/linux/src/port_mods.c                                          content           platform
+port/linux/src/port_mutators.c                                      content           platform
 port/linux/src/posix_browser.c                                      online-core       platform        host-abi tls windows-headers
 port/linux/src/posix_crash.c                                        services          platform        host-abi
 port/linux/src/posix_files.c                                        platform/core     platform        host-abi
