@@ -313,6 +313,7 @@ port/linux/game/mpbots_routes.c                                      modes/mpbot
 port/linux/game/mpbots_squads.c                                      modes/mpbots      port-game
 port/linux/game/mpbots_vantage.c                                      modes/mpbots      port-game
 port/linux/game/msvc_comdat.c                                       platform/core     port-game
+port/linux/game/mutator_tags.c                                      content           port-game
 port/linux/game/mutators.c                                          content           port-game
 port/linux/game/muzzle_lighting.c                                   render            port-game
 port/linux/game/needler_lighting.c                                  render            port-game
