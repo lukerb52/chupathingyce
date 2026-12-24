@@ -194,6 +194,7 @@ port/linux/game/developer_flames.c                                  delta       
 port/linux/game/direct_join.c                                       online-core       port-game
 port/linux/game/discord_game.c                                      services          port-game
 port/linux/game/duct_tape_logo.c                                    ui                port-game
+port/linux/game/explosion_decals.c                                  content           port-game
 port/linux/game/follow_camera.c                                     ui                port-game
 port/linux/game/forge.c                                             modes/forge       port-game
 port/linux/game/forge_ai_tags.c                                     modes/forge       port-game
@@ -316,7 +317,6 @@ port/linux/game/msvc_comdat.c                                       platform/cor
 port/linux/game/mutator_tag_memory.c                                content           port-game
 port/linux/game/mutator_tags.c                                      content           port-game
 port/linux/game/mutators.c                                          content           port-game
-port/linux/game/object_pose.c                                       content           port-game
 port/linux/game/muzzle_lighting.c                                   render            port-game
 port/linux/game/needler_lighting.c                                  render            port-game
 port/linux/game/net_monitor.c                                       debug-tools       port-game
@@ -329,6 +329,8 @@ port/linux/game/network_objects.c                                   online-core 
 port/linux/game/network_rules.c                                     online-core       port-game
 port/linux/game/network_test.c                                      debug-tools       port-game
 port/linux/game/object_bounds_cache.c                               render            port-game
+port/linux/game/object_death.c                                      content           port-game
+port/linux/game/object_pose.c                                       content           port-game
 port/linux/game/opence_welcome.c                                    online-core       port-game
 port/linux/game/opensauce_additive.c                                modes/opensauce   port-game
 port/linux/game/opensauce_bsp_sets.c                                modes/opensauce   port-game
