@@ -316,6 +316,7 @@ port/linux/game/msvc_comdat.c                                       platform/cor
 port/linux/game/mutator_tag_memory.c                                content           port-game
 port/linux/game/mutator_tags.c                                      content           port-game
 port/linux/game/mutators.c                                          content           port-game
+port/linux/game/object_pose.c                                       content           port-game
 port/linux/game/muzzle_lighting.c                                   render            port-game
 port/linux/game/needler_lighting.c                                  render            port-game
 port/linux/game/net_monitor.c                                       debug-tools       port-game
