@@ -4544,5 +4544,14 @@ static void network_game_client_delta_frame(
 	delta_peer_game_client_frame(joined && host, host,
 		network_game_client_joined_delta != 0, network_game_client_get_machine_index(client),
 		player_machines);
+#if defined(HALO_GAME_BROWSER) && defined(HALO_PORT_MUTATORS)
+	/* the game left once the host's mutators turned out to be none this
+	machine can play (port/linux/game/mutator_tags.c) */
+	{
+		extern void mutators_network_client_frame(void);
+
+		mutators_network_client_frame();
+	}
+#endif
 }
 #endif

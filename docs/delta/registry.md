@@ -350,6 +350,7 @@ sent; none means any Delta session.
 | 43 | MATCH_TICKET | client to host | `match_ticket` |
 | 46 | SHADOWRUN_STATE | host to client | `shadowrun` |
 | 47 | SHADOWRUN_REQUEST | client to host | `shadowrun` |
+| 48 | MUTATORS | host to client | none: HELLO's and WELCOME's modes field, bit 4 (proposal, built in Chupathingy, not released) |
 
 ## Map families
 

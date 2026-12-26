@@ -1,0 +1,1 @@
+{"id":"363e37cd","scope":"project","tags":["delta","mutators"],"text":"All 32 Delta capability bits are used (30 script_rcon, 31 shadowrun) and message types run to 48 (MUTATORS); the mutators' network opt-in is bit 0x10 of HELLO/WELCOME's modes field (DELTA_WIRE_MODES_MUTATORS).","ts":1798263464}
