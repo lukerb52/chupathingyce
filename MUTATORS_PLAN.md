@@ -13,7 +13,8 @@ update "Status" at the end.
 | Its specification | `../GulchCE/docs/mutators.md`, `../GulchCE/docs/addons.md` | the same |
 | Real mutators to test with | `../clmb-mutator-repo` | `530e1e9` |
 | The work so far | `mutators` (local and `origin/mutators`) | `92ee586bc`: 18 commits on `22fe04b36` (2026-12-16) |
-| The work, on `main` | `mutators-next` (local only, worktree `../chupathingyce-next`) | the same commits plus the plan and step C, on `ae73b0c88` (step A) |
+| The work, on `main` | `mutators` (the working branch; the old-base work is `mutators-old`) | the same commits plus the plan and step C, on `ae73b0c88` (step A) |
+| The pull request | `mutators-pr` | confirmed features only, moved over from `mutators` |
 | Upstream | `main` | `095e5b967` (2026-12-26): **3,555 commits after `mutators`' base** |
 
 The GulchCE change: `git -C ../GulchCE diff 6fb0a0363...f4ae23ca4`.
@@ -37,7 +38,7 @@ this plan.
 
 | Old phase | State | Commits | Notes |
 | --- | --- | --- | --- |
-| 0. Agreement | **Not done** | | No upstream issue. No row in `docs/permissions.md` for clmb's GulchCE mutator code. Module still `content`, not reviewed |
+| 0. Agreement | **Not done** | | Upstream issues are for bug reports only, so it is asked in the pull request's description (`pr.md`, untracked). No row in `docs/permissions.md` for clmb's GulchCE mutator code. Module still `content`, not reviewed |
 | 1. Files and tag edits, local | Done | `4e8e03973`…`d97ba276d`, `66d0085f7`, `c9916534e` | `port_mutators.c`, `mutators.c`, `mutator_tags.c` (on `tag_schema`, no separate `tag_walk.c`), `mutator_tag_memory.c`, the four stock mutators, settings, `HALO_PORT_MUTATORS`. Tests: `mutators_test.c`, `mutator_tag_memory_test.c`, `tools/test_mutators.py`. **No parser fuzzer yet** (`mutators_fuzz.c`) |
 | 2. Poses, deaths, explosions, options | Done | `1991332ff`, `df5985229`, `a37ba2335`, `0dfeb1e5f` | `object_pose.c` (with the node-matrix memo), `object_death.c`, `explosion_decals.c`, `[[option]]`, paintball |
 | 3. Menus | Done (with step C) | `552870e9c`, `70b4a4ff0`, `08f315687`, step C | MUTATORS in GAME SETUP (both menu sets, before the lobby and from it) and the Guide's MODS page; the mods' load order on the same page. See "Step C" |
@@ -211,14 +212,19 @@ and run `tools/test_mutators.py`, `tools/test_delta_mutators.py`,
 
 ## Step B: upstream what is done
 
-Phase 0 comes first:
+Upstream's GitHub issues are for bug reports only, so there is no issue.
+Instead there is one pull request, from `mutators-pr`:
 
-- Open an upstream issue covering the scope, Delta's type 48 and mode bit
-  `0x10`, and the order of the work.
-- Add the permissions row.
-- Settle the module name.
+- `mutators` is the working branch. Everything is built and tried there.
+- `mutators-pr` is cut from `main` and holds only features that are
+  confirmed. Once one is, move its commits over (cherry-picked or rewritten
+  into clean `Mutators: …` commits, never the plan, `.gitignore` or
+  `.xibe/`), and clmb updates the GitHub pull request.
+- Phase 0 is asked in the pull request's description: the scope, Delta's
+  type 48 and mode bit `0x10`, the permissions row, and the module name.
+  The draft is `pr.md` (untracked).
 
-Then split `mutators-next` into these pull requests, each cut from `main`:
+Features go to `mutators-pr` in this order:
 
 1. `Mutators: mutator.toml files and their tag edits, in local games`. Phase 1,
    with the parser fuzzer added (`port/linux/tests/mutators_fuzz.c`, run by
@@ -231,7 +237,7 @@ Then split `mutators-next` into these pull requests, each cut from `main`:
    Phase 4, with the `peer.md`/registry rows and `tools/crossplay_test.py`
    (our builds play together; OpenCE and 1.0.10 clients are refused cleanly).
 
-Once each pull request is merged, merge `main` back into `mutators-next`.
+When `main` moves, merge it into `mutators` and `mutators-pr`.
 
 ## Step C: finish phase 3 (menus)
 
@@ -426,7 +432,7 @@ GulchCE: `mutator_hs.c` (421), `mutator_scripts.c` (1,831), plus hooks in
 ## Open questions
 
 1. **Module:** `content` (as now) or a new `modes/mutators`
-   (`port/common/modes/mutators/`)? Ask in the phase 0 issue.
+   (`port/common/modes/mutators/`)? Asked in the pull request's description.
 2. **Registry:** approval for type 48 and mode bit `0x10`, and later type 49
    and MUTATORS version 2. All are proposals until the registry takes them.
 3. **Add-on format:** can every group convert on load from GulchCE's
@@ -438,7 +444,7 @@ GulchCE: `mutator_hs.c` (421), `mutator_scripts.c` (1,831), plus hooks in
 ## Status
 
 - [x] A. `mutators-next` cut from `main`, the commits replayed onto the new paths, built and tested on Linux (see "Step A" for what wasn't)
-- [ ] B0. Upstream issue, permissions row, module agreed
+- [ ] B0. Pull request opened from `mutators-pr` (description `pr.md`), permissions row, module agreed
 - [ ] B1. Files and tag edits, local (with the parser fuzzer)
 - [ ] B2. Poses, deaths, explosions, options
 - [ ] B3. GAME SETUP and Guide menus
