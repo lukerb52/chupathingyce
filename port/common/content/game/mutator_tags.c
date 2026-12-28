@@ -55,6 +55,7 @@ they are.
 #include "../../../linux/game/object_pose.h"
 #include "../../../linux/game/object_death.h"
 #include "../../../linux/game/explosion_decals.h"
+#include "../../../linux/game/addons.h"
 
 #include <stddef.h>
 #include <stdio.h>
@@ -1715,6 +1716,8 @@ static struct
 	/* (a network client's) why its game is to be left, the host's set
 	being none it can play (mutators_network_client_frame): 0 none */
 	int leave;
+	/* (a network client's) the host's add-on it has not, to say so */
+	char missing[64];
 	/* (a host's) the set it said last was not none */
 	boolean hosting;
 } mutators_game;
@@ -1726,6 +1729,8 @@ enum
 	_mutators_leave_missing,
 	/* ... or its edits are not this build's */
 	_mutators_leave_unplayable,
+	/* ... or it plays an add-on this machine has not (addons.c) */
+	_mutators_leave_addon,
 
 	/* (ms) how often a host reads its set again, for its clients */
 	MUTATORS_NETWORK_HOST_GAP = 500,
@@ -1799,6 +1804,26 @@ void mutators_new_game(void)
 			return;
 		}
 		mutators_game.playing = TRUE;
+		/* (its add-ons, which this machine's map was given as it loaded, then
+		its edits: port/common/content/game/addons.c) */
+		{
+			unsigned char const *edits = bytes;
+			char const *missing;
+
+			host_size = (int)addons_network_edits(bytes, host_size, &edits);
+			missing = addons_network_missing();
+			if (host_size < 0 || missing)
+			{
+				error(_error_log, "mutators: the host plays an add-on this machine has not (%s): leaving the game",
+					missing ? missing : "");
+				csstrncpy(mutators_game.missing, missing ? missing : "", sizeof(mutators_game.missing) - 1);
+				mutators_game.missing[sizeof(mutators_game.missing) - 1] = 0;
+				mutators_game.playing = FALSE;
+				mutators_game.leave = _mutators_leave_addon;
+				return;
+			}
+			bytes = edits;
+		}
 		if (!host_size)
 			return;
 		csmemcpy(mutators_game.edits, bytes, (size_t)host_size);
@@ -1839,6 +1864,7 @@ it before that game begins */
 void mutators_network_host_frame(void)
 {
 	static byte next[MAXIMUM_MUTATOR_TAG_EDIT_BYTES];
+	static byte set[MAXIMUM_MUTATOR_TAG_EDIT_BYTES];
 	static unsigned long read_time;
 	static boolean read;
 	unsigned long now = system_milliseconds();
@@ -1854,6 +1880,9 @@ void mutators_network_host_frame(void)
 		edits = next;
 		size = port_mutators_tag_edits(next, (long)sizeof(next));
 	}
+	/* (the add-ons its game plays come before them: addons.c) */
+	size = addons_network_set(set, (long)sizeof(set), edits, size, mutators_game.playing);
+	edits = set;
 	mutators_game.hosting = size > 0;
 	delta_peer_game_set_host_mutators(edits, (int)size, port_mutators_format());
 }
@@ -1875,9 +1904,16 @@ void mutators_network_client_frame(void)
 
 	if (mutators_game.leave == _mutators_leave_none)
 		return;
-	message = mutators_game.leave == _mutators_leave_missing ?
-		"The host's mutators didn't arrive in time. Join again." :
-		"The host plays mutators this build can't. Update Chupathingy.";
+	{
+		static char addon[160];
+
+		snprintf(addon, sizeof(addon), mutators_game.missing[0] ? "The host plays an add-on you don't have: %s" :
+			"The host plays an add-on you don't have.%s", mutators_game.missing);
+		message = mutators_game.leave == _mutators_leave_missing ?
+			"The host's mutators didn't arrive in time. Join again." :
+			mutators_game.leave == _mutators_leave_addon ? addon :
+			"The host plays mutators this build can't. Update Chupathingy.";
+	}
 	mutators_game.leave = _mutators_leave_none;
 	for (index = 0; message[index] && index < (long)NUMBEROF(text) - 1; index++)
 		text[index] = (wchar_t)(unsigned char)message[index];

@@ -71,4 +71,38 @@ int port_mutators_save(void);
 /* the mutators on as game.mutators has them */
 void port_mutators_revert(void);
 
+/* ---------- the add-on loader's (GulchCE's docs/addons.md) */
+
+/* where a mutator places its add-on's vehicle or weapon ([[place]]) */
+struct port_mutator_place
+{
+	char map[64];
+	char tag[256];
+	int weapon;          /* 1: a weapon's place, 0: a vehicle's */
+	float position[3];
+	float facing;        /* degrees */
+};
+/* the add-ons of the mutators that are on and playable, in mutator (play) order */
+long port_mutators_addon_count(void);
+/* the index-th one's kind: 1 vehicle, 2 weapon (0 if none) */
+int port_mutators_addon_kind(long index);
+/* its kind for the custom loadout's choices: its kind, or -1 if addon_weapon_menu = false */
+int port_mutators_addon_menu_kind(long index);
+/* its mutator's name (what menus call its vehicle or weapon) */
+char const *port_mutators_addon_name(long index);
+/* its file's size (0 if it can't be read), its file name copied into name */
+unsigned long port_mutators_addon_size(long index, char *name, unsigned long name_size);
+/* its file read whole into buffer (size bytes): nonzero on success */
+int port_mutators_addon_read(long index, void *buffer, unsigned long size);
+/* the places of the mutators that are on, in order, at most maximum: how many */
+long port_mutators_places(struct port_mutator_place *places, long maximum);
+/* the index-th add-on's file's SHA-256, which a network game names it by:
+nonzero if it could be read */
+int port_mutators_addon_digest(long index, unsigned char digest[32]);
+/* (a network client's) the file of an add-on its host plays, found among the
+mutators' add-ons, on or not, by its file's name, size and SHA-256, read
+whole into buffer (size bytes): nonzero if this machine has it */
+int port_mutators_addon_find_read(const char *file_name, unsigned long size, const unsigned char digest[32],
+	void *buffer);
+
 #endif

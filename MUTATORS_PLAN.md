@@ -43,7 +43,7 @@ this plan.
 | 2. Poses, deaths, explosions, options | Done | `1991332ff`, `df5985229`, `a37ba2335`, `0dfeb1e5f` | `object_pose.c` (with the node-matrix memo), `object_death.c`, `explosion_decals.c`, `[[option]]`, paintball |
 | 3. Menus | Done (with step C) | `552870e9c`, `70b4a4ff0`, `08f315687`, step C | MUTATORS in GAME SETUP (both menu sets, before the lobby and from it) and the Guide's MODS page; the mods' load order on the same page. See "Step C" |
 | 4. Network games | Done, with a new design | `92ee586bc` | See "The network design as built". Tests: `delta_mutators_test.c`, `delta_fuzz.c`, `tools/test_delta_mutators.py` |
-| 5. Add-ons and stock tags | Not started | | A mutator with `addon`, `addon_weapon_menu` or `place` shows CAN'T PLAY |
+| 5. Add-ons and stock tags | **First version built** (uncommitted, 2026-12-28) | | Xbox multiplayer maps: `[[place]]`, LOADOUT: CUSTOM, `addon_weapon_menu`, network games by SHA-256. See "Phase 5: built" |
 | 6. Native HS scripts | Not started | | A mutator with `script` shows CAN'T PLAY |
 | 7. Downloads and repositories | Not started | | |
 | 8. Dedicated server | Partly | | The server hosts and sends the mutators in its `game.mutators`. Playlists and game types can't name mutators yet |
@@ -275,6 +275,64 @@ GulchCE: `addons.c` (2,420), `addon_file.h`, `stock_tags.c` (1,072),
 `custom_edition_geometry.c`, `tools/addon_build.c` (2,297),
 `tools/inspect_addon_pose.py`.
 
+Decided by clmb (2026-12-28):
+
+- **Format:** GulchCE's version 1 as it is, converted on load where a
+  layout differs. If a group can't convert, the repository may carry a
+  second file.
+- **Builder:** copy GulchCE's `tools/addon_build.c` over (clmb's code).
+- **Network:** a client must already have the same add-on file, by SHA-256,
+  or it leaves with "The host plays an add-on you don't have: <name>". The
+  host sends the places and settings in the set (MUTATORS version 2).
+- **First version:** `[[place]]` on stock multiplayer maps, add-on weapons
+  in LOADOUT: CUSTOM, and `addon_weapon_menu = false`.
+- **Later:** placing a vehicle by itself, VEHICLE OPTIONS: CUSTOM rows,
+  Custom Edition maps (stock tags). Campaign and MCC maps come eventually.
+- linux64 first (not answered; the agent's pick).
+- Fan assets (`falcon`, `dmr`) never go in the repository or its tests
+  (not answered; the agent's pick).
+
+### Phase 5: built
+
+- `port/common/content/game/addons.c` (the loader), `port/linux/game/addons.h`,
+  `port/linux/game/addon_file.h` (GulchCE's format, version 1, unchanged).
+  The add-on's tags are laid out as a Custom Edition map's and checked by
+  `tag_validate_other_tags_layout` with `tag_schema_addon_layout`
+  (`tag_schema_pc.c`: Halo PC's, shader types already the Xbox's). The
+  gbxmodels convert through `ce_models_addon_tags_loaded`
+  (`ce_models.c`, an allocator of the add-on's own). Tags join after the
+  map's, before the menus'. Pixels and samples are served from the file in
+  `cache_file_read`; bitmaps get `D3DCOMMON_PORT_PC_LAYOUT`.
+- `source/` hooks: `cache_files.c` (load, unload), `cache_files_windows.c`
+  (reads), `xbox_texture_cache.c` (Halo PC layout), `game_engine.c`
+  (custom-loadout add-on weapon; add-on vehicles pass the vehicle sets
+  unless a team has none), `game_engine.h` (`_loadout_weapon_addon_first`
+  0x80), `playlist_profile.c` (keeps those values).
+- `port_mutators.c`: the `addon`, `addon_weapon_menu`, `[[place]]` keys;
+  the add-on file's SHA-256; finding a host's add-on among any mutator's.
+  GAME SETUP's PRIMARY/SECONDARY WEAPON list add-on weapons by mutator
+  name; game type files say `addon_1`..`addon_8` (`server_config.c`).
+- Network: the set starts with an add-ons part (`FF 00 00 00 ADDN` ...,
+  `docs/delta/peer.md` Mutators), so older builds refuse it. A client
+  without the same file leaves: "The host plays an add-on you don't
+  have: <name>".
+- `tools/addon_build.c` copied as is; it needs GulchCE's loader, so it is
+  built in a GulchCE checkout for now.
+
+Checked (2026-12-28, Linux sandbox, retail Xbox maps from
+`../GulchCE/noship/maps/maps`): `ninja linux linux64 server`; the loader
+on the real Blood Gulch tags (`falcon`, `dmr`, `grappling_hook` files);
+headless host + client games on linux and linux64: both Falcons and their
+guns, and the DMR, at the same places on both machines through 150 s; a
+custom loadout of `addon_1` gives every player the DMR on both; a client
+without the files leaves with the DMR named; `tools/test_determinism.py`
+on Blood Gulch with no mutators passes.
+
+Left for later, as decided: VEHICLE OPTIONS: CUSTOM rows, placing a
+vehicle by itself, Custom Edition maps (stock tags), campaign, MCC; the
+builder on `ce_reader.c`; windows64, macos and android64 runs; a unit test
+of the set's bytes.
+
 Settle these first, as prototypes:
 
 1. **Tags in the Xbox window (64-bit).**
@@ -450,7 +508,7 @@ GulchCE: `mutator_hs.c` (421), `mutator_scripts.c` (1,831), plus hooks in
 - [ ] B3. GAME SETUP and Guide menus
 - [ ] B4. Network games over Delta (type 48, mode bit `0x10`)
 - [x] C. Mods menu (the Guide's MODS page: mods' load order and on/off, beside the mutators); MUTATORS in GAME SETUP in both menu sets (already there)
-- [ ] 5. Add-ons and stock tags (prototypes first: Xbox window, format, converters)
+- [ ] 5. Add-ons and stock tags (first version built on Xbox multiplayer maps; the rest later)
 - [ ] 6. Native HS scripts (prototype first: script motion against prediction)
 - [ ] 7. Downloads and repositories
 - [ ] 8. Dedicated server playlists and game types

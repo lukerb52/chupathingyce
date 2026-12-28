@@ -251,6 +251,15 @@ enum
 	NUMBER_OF_LOADOUT_WEAPONS
 };
 
+/* port: a mutator's add-on weapon (port/common/content/game/addons.c), by
+its place among those the custom loadout offers: past 10 and 11, the
+gravity rifle and flamethrower an older gametype may name */
+enum
+{
+	_loadout_weapon_addon_first = 0x80,
+	MAXIMUM_LOADOUT_ADDON_WEAPONS = 8,
+};
+
 enum
 {
 	_variant_vehicle_warthog = 0,

@@ -177,6 +177,14 @@ short compress_real_to_int16_clamp(real z);
 
 /* ---------- globals */
 
+/* (an add-on's models: port/common/content/game/addons.c) where the parts,
+strips and buffers made come from while they convert, instead of the Custom
+Edition map's room past its resources (ce_resources_allocate), and the
+range they come from, whose parts are converted already */
+static unsigned long (*ce_models_allocate_proc)(unsigned long size);
+static unsigned long ce_models_made_low;
+static unsigned long ce_models_made_high;
+
 /* the contiguous memory of the map's vertices, freed with it */
 static void **ce_vertex_memory;
 static long ce_vertex_memory_count;
@@ -196,6 +204,12 @@ static struct ce_multipurpose_copy
 static long ce_multipurpose_copy_count;
 
 /* ---------- private code */
+
+static unsigned long ce_models_allocate(
+	unsigned long size)
+{
+	return ce_models_allocate_proc ? ce_models_allocate_proc(size) : ce_resources_allocate(size);
+}
 
 /* a component of a unit vector, within [-1, 1] (not a number: 0), as the
 compressor asserts it is within a hundredth of */
@@ -275,7 +289,7 @@ static unsigned long ce_part_vertices(
 {
 	struct xbox_vertex *vertices;
 	unsigned long *buffer = NULL;
-	unsigned long buffer_address = ce_resources_allocate(3 * sizeof(unsigned long));
+	unsigned long buffer_address = ce_models_allocate(3 * sizeof(unsigned long));
 	byte local_node_count = part[CE_PART_LOCAL_NODE_COUNT_OFFSET];
 	boolean local_nodes = (*(unsigned long const *)part & CE_PART_LOCAL_NODES_FLAG) && local_node_count;
 	byte const *span = NULL;
@@ -364,8 +378,8 @@ static unsigned long ce_part_triangles(
 	long *repaired)
 {
 	unsigned long size = (count + 2) * sizeof(word);
-	unsigned long indices = ce_resources_allocate(size);
-	unsigned long buffer_address = ce_resources_allocate(3 * sizeof(unsigned long));
+	unsigned long indices = ce_models_allocate(size);
+	unsigned long buffer_address = ce_models_allocate(3 * sizeof(unsigned long));
 	unsigned long *buffer;
 	unsigned long copied;
 
@@ -630,8 +644,10 @@ static boolean ce_models_convert(
 	long index;
 	/* (the parts made here are all at or above it: a geometry whose parts
 	are there was converted already, through another tag of the same model
-	or a geometries block two models share, and is not converted again) */
-	unsigned long converted = ce_resources_free_mark();
+	or a geometries block two models share, and is not converted again; an
+	add-on's, within the range its own come from) */
+	unsigned long converted = ce_models_allocate_proc ? ce_models_made_low : ce_resources_free_mark();
+	unsigned long converted_end = ce_models_allocate_proc ? ce_models_made_high : ~0UL;
 
 	for (index = 0; index < tag_count; index++)
 	{
@@ -672,7 +688,7 @@ static boolean ce_models_convert(
 			unsigned long xbox_parts_address;
 			unsigned long part;
 
-			if (part_count && converted && ce_parts_address >= converted)
+			if (part_count && converted && ce_parts_address >= converted && ce_parts_address < converted_end)
 				continue;
 			ce_parts = part_count <= CE_LOADED_MAXIMUM_ELEMENTS ?
 				ce_loaded_pointer(ce_parts_address, part_count * CE_PART_SIZE) : NULL;
@@ -682,7 +698,7 @@ static boolean ce_models_convert(
 					ce_parts_address);
 				continue;
 			}
-			xbox_parts_address = part_count ? ce_resources_allocate(part_count * XBOX_PART_SIZE) : 0;
+			xbox_parts_address = part_count ? ce_models_allocate(part_count * XBOX_PART_SIZE) : 0;
 			if (part_count && !xbox_parts_address)
 			{
 				error(_error_silent, "Custom Edition maps: no room for the models' parts");
@@ -977,6 +993,47 @@ boolean ce_models_tags_loaded_read(
 	return converted;
 }
 #endif
+
+/* (port/common/content/game/addons.c) an add-on's tags, laid out as a Custom
+Edition map's and checked (tags_size bytes at the Xbox address tags): its
+gbxmodels made models as a map's are, from its model data (whole, the
+vertices then the strips from vertex_data_size), the parts, strips and
+buffers made from allocate, whose memory is between made_low and made_high;
+then its model shaders' multipurpose maps listed as a map's are. What it
+makes the map's own unload lets go (ce_models_tags_unloaded) */
+boolean ce_models_addon_tags_loaded(
+	void *tag_instances,
+	long tag_count,
+	unsigned long tags,
+	unsigned long tags_size,
+	byte const *model_data,
+	unsigned long vertex_data_size,
+	unsigned long model_data_size,
+	unsigned long (*allocate)(unsigned long size),
+	unsigned long made_low,
+	unsigned long made_high)
+{
+	struct ce_model_data data;
+	long placed = ce_loaded_tags_placed();
+	boolean converted;
+
+	memset(&data, 0, sizeof(data));
+	data.whole = model_data;
+	data.size = model_data_size;
+	data.vertex_data_size = vertex_data_size;
+	/* (its tags read through as a loaded map's are, while they convert) */
+	ce_loaded_tags_add(tags, tags_size);
+	ce_models_allocate_proc = allocate;
+	ce_models_made_low = made_low;
+	ce_models_made_high = made_high;
+	converted = ce_models_convert(tag_instances, tag_count, &data);
+	if (converted)
+		ce_multipurpose_bitmaps_find(tag_instances, tag_count);
+	ce_models_allocate_proc = NULL;
+	ce_models_made_low = ce_models_made_high = 0;
+	ce_loaded_tags_placed_keep(placed);
+	return converted;
+}
 
 /* a Custom Edition map's shaders made the Xbox's (cache_files.c): Halo PC
 added a shader type after transparent chicago (7, transparent chicago

@@ -9408,6 +9408,20 @@ boolean game_engine_vehicle_placement_allowed(
 	set = options->vehicle_set[side];
 	if (set == VARIANT_VEHICLE_SET_PC)
 		return TRUE;
+#ifdef HALO_PORT_MUTATORS
+	/* port: a mutator's add-on vehicle, which no vehicle set names: placed
+	where its mutator places it by every set but none
+	(port/common/content/game/addons.c) */
+	{
+		extern boolean addons_vehicle(long definition_index);
+
+		if (addons_vehicle(TAG_BLOCK_GET_ELEMENT(palette, placement->palette_entry_index,
+			struct scenario_object_palette_entry)->reference.index))
+		{
+			return set != _game_engine_vehicles_none;
+		}
+	}
+#endif
 	type = game_engine_variant_vehicle_type(TAG_BLOCK_GET_ELEMENT(palette, placement->palette_entry_index,
 		struct scenario_object_palette_entry)->reference.index);
 	/* (the map's own: the multiplayer ones of the globals, as the Xbox
@@ -9524,6 +9538,20 @@ long game_engine_remap_vehicle(
 	and its scripts may make any vehicle (game_engine_ce_vehicles_by_placement) */
 	if (game_engine_ce_vehicles_by_placement())
 		return result;
+#endif
+#ifdef HALO_PORT_MUTATORS
+	/* port: and a mutator's add-on vehicle is kept unless neither team has
+	vehicles (each team's set decides: game_engine_vehicle_placement_allowed) */
+	{
+		extern boolean addons_vehicle(long definition_index);
+
+		if (addons_vehicle(result) && !(game_engine &&
+			game_variant_options_get()->vehicle_set[0] == _game_engine_vehicles_none &&
+			game_variant_options_get()->vehicle_set[1] == _game_engine_vehicles_none))
+		{
+			return result;
+		}
+	}
 #endif
 	/* port: and the PC vehicle set's are every one the map places
 	(game_engine_vehicle_placement_allowed) */
@@ -11011,6 +11039,15 @@ long game_engine_loadout_weapon_definition(
 		}
 		return count ? available[local_random_range(0, count)] : NONE;
 	}
+#ifdef HALO_PORT_MUTATORS
+	/* port: a mutator's add-on weapon (port/common/content/game/addons.c) */
+	if (weapon >= _loadout_weapon_addon_first && weapon < _loadout_weapon_addon_first + MAXIMUM_LOADOUT_ADDON_WEAPONS)
+	{
+		extern long addons_weapon_definition(short slot);
+
+		return addons_weapon_definition((short)(weapon - _loadout_weapon_addon_first));
+	}
+#endif
 	index = (short)(weapon - _loadout_weapon_assault_rifle);
 	return index >= 0 && index < NUMBEROF(list_indices) ? list_index_to_weapon_definition_index(list_indices[index]) :
 		NONE;

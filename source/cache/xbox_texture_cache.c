@@ -697,11 +697,13 @@ static void texture_cache_initialize_hardware_format(
 			(bitmap->width - 1);
 #ifdef HALO_CUSTOM_EDITION
 		/* port: a Custom Edition map's linear bitmap has its rows as Halo PC
-		lays them out, a row's texels after the last's, whatever the pitch */
+		lays them out, a row's texels after the last's, whatever the pitch (and
+		a mutator's add-on's: port/common/content/game/addons.c) */
 		{
 			extern boolean cache_file_tags_are_ce(void);
+			extern boolean addons_bitmap_contains(void const *bitmap);
 
-			if (cache_file_tags_are_ce())
+			if (cache_file_tags_are_ce() || addons_bitmap_contains(bitmap))
 				texture->Common |= D3DCOMMON_PORT_PC_LAYOUT;
 		}
 #endif
@@ -721,11 +723,13 @@ static void texture_cache_initialize_hardware_format(
 		texture->Size = 0;
 #ifdef HALO_CUSTOM_EDITION
 		/* port: a Custom Edition map's bitmap has its pixels as Halo PC lays
-		them out: uploaded as they are, not rearranged as the Xbox's */
+		them out: uploaded as they are, not rearranged as the Xbox's (and a
+		mutator's add-on's) */
 		{
 			extern boolean cache_file_tags_are_ce(void);
+			extern boolean addons_bitmap_contains(void const *bitmap);
 
-			if (cache_file_tags_are_ce())
+			if (cache_file_tags_are_ce() || addons_bitmap_contains(bitmap))
 				texture->Common |= D3DCOMMON_PORT_PC_LAYOUT;
 		}
 #endif
@@ -979,8 +983,9 @@ static boolean texture_cache_bitmap_valid(
 		were never drawn (OpenCE's build-147 found them: xshxdex98) */
 		{
 			extern boolean cache_file_tags_are_ce(void);
+			extern boolean addons_bitmap_contains(void const *bitmap);
 
-			any_pitch = cache_file_tags_are_ce();
+			any_pitch = cache_file_tags_are_ce() || addons_bitmap_contains(bitmap);
 		}
 #endif
 #ifdef HALO_XBOX_CONSOLE

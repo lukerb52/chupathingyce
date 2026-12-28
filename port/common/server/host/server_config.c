@@ -1095,11 +1095,24 @@ static int choice_find(const struct server_gametype_field *field, const char *na
 			return 1;
 		}
 	}
+	/* (a custom loadout's weapon may be a mutator's add-on weapon, by its
+	place among them: addon_1 to addon_8, game_engine.h's
+	_loadout_weapon_addon_first) */
+	if (field->choices == weapon_choices && !strncmp(name, "addon_", 6) && name[6] >= '1' && name[6] <= '8' &&
+		!name[7])
+	{
+		*value = 0x80 + (name[6] - '1');
+		return 1;
+	}
 	return 0;
 }
 
 static const char *choice_name(const struct server_gametype_field *field, int value)
 {
+	static const char *const addon_names[] =
+	{
+		"addon_1", "addon_2", "addon_3", "addon_4", "addon_5", "addon_6", "addon_7", "addon_8",
+	};
 	int index;
 
 	for (index = 0; index < field->choice_count; index++)
@@ -1107,6 +1120,8 @@ static const char *choice_name(const struct server_gametype_field *field, int va
 		if (field->choices[index].value == value)
 			return field->choices[index].name;
 	}
+	if (field->choices == weapon_choices && value >= 0x80 && value < 0x88)
+		return addon_names[value - 0x80];
 	return NULL;
 }
 

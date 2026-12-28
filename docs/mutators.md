@@ -375,14 +375,66 @@ The decal is placed on what the explosion hit, or on the ground below one off a
 wall or in the air. Its radius is the explosion damage's radius. An effect that
 does no damage leaves none.
 
+## Add-ons
+
+An add-on is a vehicle or a weapon from a Custom Edition map, with every tag it
+uses, in one file beside the `mutator.toml`: a `.cevehicle` or a `.ceweapon`.
+The format and the files are GulchCE's (built with GulchCE's
+`tools/addon_build`), so one file plays in both games.
+
+```toml
+format = 3
+addon = "falcon.cevehicle"
+
+[[place]]
+map = "bloodgulch"
+vehicle = 'vehicles\falcon\falcon'
+position = [35.750, -98.335, 1.0]
+facing = -48.6
+```
+
+- `addon`: the file's name, beside the `mutator.toml` (no folders), ending
+  `.cevehicle` or `.ceweapon`, at most 64 MB. A stock mutator has none.
+- `[[place]]`: where a vehicle or weapon is placed on a map: `map`, one of
+  `vehicle` or `weapon` (its tag), `position` (three numbers) and `facing`
+  (degrees, -360 to 360). At most 16 a mutator. A weapon is placed as the
+  map's items are, in every game type, and respawns as they do.
+- `addon_weapon_menu = false` (a `.ceweapon`'s only): the weapon isn't
+  offered as a starting weapon.
+
+An add-on weapon is offered in GAME SETUP's custom loadout (PRIMARY WEAPON
+and SECONDARY WEAPON), by its mutator's name, after the built-in weapons.
+
+As a map loads, each add-on's file is checked as a map is (every section and
+pointer, then the tag validator), its tags are added after the map's own, its
+models are converted as a Custom Edition map's are, the seats its riders need
+are added to the map's bipeds' animations, and its places are made. A tag the
+map has (by its group and name) is the map's. An add-on that names a tag the
+map lacks, or that fails a check, is left out, and the log says why
+(`add-ons:`).
+
+The code is `port/common/content/game/addons.c` (the loader),
+`port/linux/game/addon_file.h` (the format) and
+`port/common/content/host/port_mutators.c` (the keys).
+
+Add-ons are played on the Xbox's multiplayer maps. Custom Edition maps, which
+lack some of the stock tags an add-on names, campaign maps and MCC maps come
+later.
+
+### In network games
+
+The host's set names its add-ons by their files' names, sizes and SHA-256s,
+with their places ([peer.md](delta/peer.md), Mutators). A client plays them
+from its own mutators folders: any mutator's add-on of the same file, on or
+not. A client without one leaves as the game begins: "The host plays an
+add-on you don't have: Falcon". Nothing of an add-on's file is sent.
+
 ## What isn't played yet
 
 A mutator that needs something this build doesn't do is refused whole, never
 half played. The menus show it as CAN'T PLAY, with a line saying why:
 
 - a format later than 7;
-- an add-on (`addon`, `addon_weapon_menu` or `place`): "it adds an add-on,
-  which this build does not play yet";
 - a script (`script`): "it runs a script, which this build does not play yet";
 - a field, group or name this build doesn't know, or a value out of its range;
 - nothing this build plays at all.

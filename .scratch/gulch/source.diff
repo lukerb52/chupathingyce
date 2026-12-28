@@ -1,0 +1,1864 @@
+diff --git a/source/cache/cache_files.c b/source/cache/cache_files.c
+index 7f1c9b2e1..2bb9a7159 100644
+--- a/source/cache/cache_files.c
++++ b/source/cache/cache_files.c
+@@ -652,6 +652,13 @@ void scenario_tags_unload(
+ 
+ 		menu_tags_unloaded();
+ 	}
++	/* port: the add-ons' tags go, after the menus', which were added after
++	them (port/linux/game/addons.c) */
++	{
++		extern void addons_tags_unloaded(void);
++
++		addons_tags_unloaded();
++	}
+ 	cache_file_close();
+ 	/* port: an MCC map's tags and buffers are its own (mcc_cache.c) */
+ 	if (mcc_cache_tags_loaded())
+@@ -1294,12 +1301,18 @@ long scenario_tags_load(
+ 		cache_file_globals.tag_header = mcc_cache_tags_load(scenario_name, &cache_file_globals.header);
+ 		if (cache_file_globals.tag_header)
+ 		{
++			extern void addons_tags_loaded(char const *map_name, long scenario_index);
+ 			extern void menu_tags_loaded(char const *map_name);
+ 			extern void mods_tags_loaded(char const *map_name);
++			extern void mutator_tags_loaded(void);
++
+ 			global_tag_instances = cache_file_globals.tag_header->tag_instances;
+ 			global_tag_count = cache_file_globals.tag_header->tag_count;
+ 			cache_file_globals.tags_loaded = TRUE;
+-			menu_tags_loaded(scenario_name);
++			/* Add-ons extend the map tag table and therefore must load before
++			 * per-machine menu tags, exactly as they do for CE and Xbox maps. */
++			addons_tags_loaded(stripped_scenario_name, cache_file_globals.tag_header->scenario_tag_index);
++			menu_tags_loaded(cache_file_globals.header.name);
+ 			if (!mcc_pause_runtime_load())
+ 			{
+ 				scenario_tags_unload();
+@@ -1314,8 +1327,9 @@ long scenario_tags_load(
+ 
+ 				program_cache_map_loaded(scenario_name);
+ 			}
+-			/* port: clear prior mods; MCC resources remain authored. */
++			/* MCC resources remain authored; mods overlay them after menus. */
+ 			mods_tags_loaded(scenario_name);
++			mutator_tags_loaded();
+ 			result = cache_file_globals.tag_header->scenario_tag_index;
+ 		}
+ 		else
+@@ -1348,6 +1362,14 @@ long scenario_tags_load(
+ 			global_tag_instances = cache_file_globals.tag_header->tag_instances;
+ 			global_tag_count = cache_file_globals.tag_header->tag_count;
+ 			cache_file_globals.tags_loaded = TRUE;
++			/* port: the add-ons' tags, as for this build's maps below, by the
++			map's file's name, which is what a mutator's places name
++			(port/linux/game/addons.c) */
++			{
++				extern void addons_tags_loaded(char const *map_name, long scenario_index);
++
++				addons_tags_loaded(stripped_scenario_name, cache_file_globals.tag_header->scenario_tag_index);
++			}
+ 			/* (the menus' tags, as for this build's maps below) */
+ 			{
+ 				extern void menu_tags_loaded(char const *map_name);
+@@ -1376,6 +1398,12 @@ long scenario_tags_load(
+ 
+ 				mods_tags_loaded(stripped_scenario_name);
+ 			}
++			/* (and none of the mutators' tag edits made yet, as below) */
++			{
++				extern void mutator_tags_loaded(void);
++
++				mutator_tags_loaded();
++			}
+ 			result = cache_file_globals.tag_header->scenario_tag_index;
+ 		}
+ 
+@@ -1477,6 +1505,14 @@ long scenario_tags_load(
+ 
+ 				powerup_render_bounds_tags_loaded();
+ 			}
++			/* port: the add-ons' tags (the mutators' .cevehicle files), after
++			the map's and before the menus', whose number is this machine's
++			alone (port/linux/game/addons.c) */
++			{
++				extern void addons_tags_loaded(char const *map_name, long scenario_index);
++
++				addons_tags_loaded(cache_file_globals.header.name, cache_file_globals.tag_header->scenario_tag_index);
++			}
+ 			/* port: the menus' tags, added to the map's (port/linux/game/menu_tags.c) */
+ 			{
+ 				extern void menu_tags_loaded(char const *map_name);
+@@ -1505,6 +1541,14 @@ long scenario_tags_load(
+ 
+ 				mods_tags_loaded(stripped_scenario_name);
+ 			}
++			/* port: the map's own tags, none of the mutators' tag edits made
++			in them yet (each game's are made as it starts:
++			port/linux/game/mutator_tags.c) */
++			{
++				extern void mutator_tags_loaded(void);
++
++				mutator_tags_loaded();
++			}
+ 			result = cache_file_globals.tag_header->scenario_tag_index;
+ 		}
+ 		/* port: a map refused is closed for the next to open */
+diff --git a/source/cache/cache_files_windows.c b/source/cache/cache_files_windows.c
+index de367c67c..7b5ca3eb5 100644
+--- a/source/cache/cache_files_windows.c
++++ b/source/cache/cache_files_windows.c
+@@ -872,6 +872,18 @@ short cache_file_read(
+ 	short request_index = cache_request_next_free_index();
+ 	struct cache_file_request *request = cache_request_get(request_index);
+ 
++	/* port: the reads of an add-on's tags' pixels and samples are served from
++	its file, at once; the request stays free (port/linux/game/addons.c) */
++	{
++		extern boolean addons_read(long tag_index, long offset, long size, void *buffer);
++
++		if (addons_read(tag_index, offset, size, buffer))
++		{
++			*completion_flag_reference = TRUE;
++
++			return request_index;
++		}
++	}
+ 	/* port: the reads of an MCC map are served in place, at once
+ 	(port/linux/game/mcc_cache.c) */
+ 	if (mcc_cache_tags_loaded())
+diff --git a/source/cache/xbox_texture_cache.c b/source/cache/xbox_texture_cache.c
+index 263a244dd..d003c3b7d 100644
+--- a/source/cache/xbox_texture_cache.c
++++ b/source/cache/xbox_texture_cache.c
+@@ -866,10 +866,11 @@ static boolean texture_cache_bitmap_valid(
+ static void texture_cache_read_android_ce(struct bitmap_data *bitmap, void *header)
+ {
+ 	extern boolean mod_bitmaps_read(struct bitmap_data *bitmap, void *buffer);
++	extern boolean addons_bitmaps_read(struct bitmap_data *bitmap, void *buffer);
+ 	boolean loaded = FALSE;
+ 
+ 	texture_cache_initialize_hardware_format(bitmap, header);
+-	if (!mod_bitmaps_read(bitmap, bitmap->base_address))
++	if (!mod_bitmaps_read(bitmap, bitmap->base_address) && !addons_bitmaps_read(bitmap, bitmap->base_address))
+ 		cache_file_read(bitmap->tag_index, bitmap->pixels_offset, bitmap->pixels_size,
+ 			bitmap->base_address, &loaded, TRUE);
+ }
+@@ -919,11 +920,13 @@ static boolean texture_cache_start_loading_bitmap(
+ 		texture->bitmap = bitmap;
+ 		texture_cache_initialize_hardware_format(bitmap, &texture->hardware_format);
+ 		/* port: or, the bitmap of a mod played over the map's, from its
+-		file, at once (port/linux/game/mod_bitmaps.c) */
++		file, at once (port/linux/game/mod_bitmaps.c), or an add-on's, from
++		its file (port/linux/game/addons.c) */
+ 		{
+ 			extern boolean mod_bitmaps_read(struct bitmap_data *bitmap, void *buffer);
++			extern boolean addons_bitmaps_read(struct bitmap_data *bitmap, void *buffer);
+ 
+-			if (mod_bitmaps_read(bitmap, base_address))
++			if (mod_bitmaps_read(bitmap, base_address) || addons_bitmaps_read(bitmap, base_address))
+ 			{
+ 				texture->loaded = TRUE;
+ 				texture->read_request_handle = NONE;
+diff --git a/source/camera/director.c b/source/camera/director.c
+index 4afeda4a9..c701a6453 100644
+--- a/source/camera/director.c
++++ b/source/camera/director.c
+@@ -129,6 +129,7 @@ symbols in this file:
+ #include "flying_camera.h"
+ #include "following_camera.h"
+ #include "passenger_camera.h" /* port: port/linux/game/passenger_camera.c */
++#include "mutator_scripts.h" /* port: port/linux/game/mutator_scripts.c */
+ #include "observer.h"
+ #include "orbiting_camera.h"
+ 
+@@ -685,12 +686,17 @@ static void director_choose_game_perspective(
+ {
+ 	/* port: remember only local display choices, never a shared seat flag */
+ 	static boolean passenger_views[MAXIMUM_NUMBER_OF_LOCAL_PLAYERS];
+-	boolean passenger = passenger_camera_enabled(local_player_index);
++	boolean passenger;
+ 	director_perspective perspective;
+ 	short following;
+ 	long unit_index;
+ 	struct director *director = director_get(local_player_index);
+ 
++	/* port: and the view a mutator's script asks for, as local as that one
++	(port/linux/game/mutator_scripts.c) */
++	mutator_scripts_update(local_player_index);
++	passenger = passenger_camera_enabled(local_player_index) ||
++		mutator_view_active(local_player_index);
+ 	unit_index = player_control_get_unit_index(local_player_index);
+ 	following = director_desired_perspective(unit_index, &perspective);
+ 	/* port: the local passenger view must not change the deterministic
+@@ -1005,7 +1011,8 @@ static boolean director_update_controls(
+ 
+ 		switch_camera = input_key_is_down(_key_backspace) == TRUE;
+ 		/* port: the passenger follows their aim, never the debug mouse orbit */
+-		if (!passenger_camera_enabled(local_player_index) && ((director->camera_proc !=
++		if (!passenger_camera_enabled(local_player_index) &&
++			!mutator_view_active(local_player_index) && ((director->camera_proc !=
+ 				(director_camera_update_proc)first_person_camera_update &&
+ 			/* port: right mouse remains gameplay input in shoulder view. */
+ 			director->camera_proc != third_person_camera_update &&
+diff --git a/source/camera/following_camera.c b/source/camera/following_camera.c
+index 8cc511f6d..349bbebf0 100644
+--- a/source/camera/following_camera.c
++++ b/source/camera/following_camera.c
+@@ -42,6 +42,7 @@ symbols in this file:
+ 
+ #include "following_camera.h"
+ #include "passenger_camera.h" /* port: port/linux/game/passenger_camera.c */
++#include "mutator_scripts.h" /* port: port/linux/game/mutator_scripts.c */
+ #include "cseries/errors.h" /* port: (error, for a short camera track) */
+ #include "observer.h"
+ 
+@@ -197,15 +198,19 @@ void following_camera_update(
+ 	struct player_control_unit_camera_info camera_info;
+ 	struct camera_command *command;
+ 	boolean passenger; /* port: only this local display view borrows a seat's camera */
++	boolean script_view; /* port: the view a mutator's script asks for (port/linux/game/mutator_scripts.c) */
+ 
+ 	match_assert("c:\\halo\\SOURCE\\camera\\following_camera.c", 138, camera);
+ 	match_assert("c:\\halo\\SOURCE\\camera\\following_camera.c", 139, result);
+ 
+ 	player_control_get_unit_camera_info(controls->local_player_index, &camera_info);
+ 	passenger = passenger_camera_info(controls->local_player_index, &camera_info);
++	script_view = mutator_view_active(controls->local_player_index);
+ 	command = &result->command;
+ 
+ 	command->position = camera_info.position;
++	if (script_view)
++		command->position.z += mutator_view_height(controls->local_player_index);
+ 	command->timer = 0.f;
+ 	command->flags = 0;
+ 	command->field_of_view = DEGREES_TO_RADIANS(70.f);
+@@ -237,7 +242,9 @@ void following_camera_update(
+ 			camera->crouched = crouched;
+ 		}
+ 
+-		if (controls->active && !passenger) /* port: no free orbit outside the passenger's firing arc */
++		/* port: no free orbit outside the passenger's firing arc, nor from a
++		script's view */
++		if (controls->active && !passenger && !script_view)
+ 		{
+ 			camera->facing_offset.yaw += controls->facing_delta.yaw;
+ 			camera->facing_offset.pitch += controls->facing_delta.pitch;
+@@ -259,6 +266,12 @@ void following_camera_update(
+ 		/* port: keep the reference camera inside this passenger's weapon arc */
+ 		if (passenger)
+ 			passenger_camera_clamp_facing(controls->local_player_index, &facing);
++		/* port: from in front, looking back along the aim at the player */
++		if (mutator_view_backward(controls->local_player_index))
++		{
++			facing.yaw += _pi;
++			facing.pitch = -facing.pitch;
++		}
+ 		vector3d_from_euler_angles2d(&command->forward, &facing);
+ 
+ 		match_vassert(
+@@ -278,6 +291,13 @@ void following_camera_update(
+ 		command->depth = MAX(
+ 			(command->depth - 0.6f) * camera->distance_scale + 0.6f,
+ 			0.6f);
++		/* port: straight back along the view, so that the crosshair is the aim
++		(the observer takes the depth back from the focus and its offset) */
++		if (script_view)
++		{
++			csmemset(&command->offset, 0, sizeof(command->offset));
++			command->depth = mutator_view_distance(controls->local_player_index);
++		}
+ 
+ 		object_get_velocities(camera_info.unit_index, &command->velocity, NULL);
+ 		SET_FLAG(command->flags, 0, TRUE);
+diff --git a/source/cseries/errors.c b/source/cseries/errors.c
+index 6c5ef7ec8..733b95dd4 100644
+--- a/source/cseries/errors.c
++++ b/source/cseries/errors.c
+@@ -143,6 +143,32 @@ static unsigned long debug_file_port_repeat_count = 0;
+ static volatile long debug_file_port_lock = 0;
+ /* (write_to_error_file's header again, atop the file begun again) */
+ static boolean debug_file_port_rolled = FALSE;
++#ifdef HALO_WEB
++static boolean debug_file_web_closed = FALSE;
++
++void debug_file_web_close(void)
++{
++	while (__sync_lock_test_and_set(&debug_file_port_lock, 1))
++	{
++	}
++	debug_file_web_closed = TRUE;
++	if (debug_file_port)
++	{
++		if (debug_file_port_repeat_count)
++		{
++			char repeated[64];
++
++			sprintf(repeated, "last line repeated %lu times\r\n", debug_file_port_repeat_count);
++			debug_file_port_write(debug_file_port, "", repeated);
++			debug_file_port_repeat_count = 0;
++		}
++		if (debug_file_port)
++			fclose(debug_file_port);
++		debug_file_port = NULL;
++	}
++	__sync_lock_release(&debug_file_port_lock);
++}
++#endif
+ 
+ static void write_to_debug_file(
+ 	char const *string,
+@@ -158,6 +184,14 @@ static void write_to_debug_file(
+ 	{
+ 	}
+ 
++#ifdef HALO_WEB
++	if (debug_file_web_closed)
++	{
++		__sync_lock_release(&debug_file_port_lock);
++		return;
++	}
++#endif
++
+ 	/* port: a dedicated server's debug.txt also on the standard error
+ 	(server.log_debug_echo), and there alone when the file cannot be written
+ 	(a read-only data root) */
+diff --git a/source/effects/effects.c b/source/effects/effects.c
+index 424f87f6e..0290651dc 100644
+--- a/source/effects/effects.c
++++ b/source/effects/effects.c
+@@ -173,6 +173,7 @@ symbols in this file:
+ #include "tag_files/tag_groups.h"
+ #include "units/bipeds.h"
+ #include "units/units.h"
++#include "explosion_decals.h" /* port: port/linux/game/explosion_decals.c */
+ #undef real_local_random
+ 
+ /* ---------- constants */
+@@ -1801,6 +1802,9 @@ static void effect_generate_part(
+ 			damage.direction = *world_forward;
+ 
+ 			area_of_effect_cause_damage(&damage, NONE);
++			/* port: and the decal a mutator's [explosion] leaves, as big as
++			the damage reaches (port/linux/game/explosion_decals.c) */
++			explosion_decal(part_definition->reference.index, world_point, world_forward);
+ 			break;
+ 		}
+ 
+diff --git a/source/game/aim_assist.c b/source/game/aim_assist.c
+index 9fa02699e..5acbfbf3f 100644
+--- a/source/game/aim_assist.c
++++ b/source/game/aim_assist.c
+@@ -50,6 +50,7 @@ symbols in this file:
+ #include "camera/observer.h"
+ #include "camera/first_person_camera.h" /* port: preserve the passenger's input aim basis */
+ #include "passenger_camera.h" /* port: port/linux/game/passenger_camera.c */
++#include "mutator_scripts.h" /* port: port/linux/game/mutator_scripts.c */
+ #include "game/game.h"
+ #include "game/game_allegiance.h"
+ #include "game/game_globals.h"
+@@ -701,7 +702,8 @@ long local_player_aim_assist(
+ 			real_point3d aim_position = camera->position; /* port: the display camera never steers aim assist */
+ 			real_vector3d aim_forward = camera->forward;
+ 
+-			if (passenger_camera_enabled(local_player_index))
++			if (passenger_camera_enabled(local_player_index) ||
++				mutator_view_active(local_player_index))
+ 				first_person_camera_deterministic(player->unit_index, &aim_position, &aim_forward);
+ 			if (aim_assist(&parameters, &aim_position, &aim_forward, aiming_unit_index, player->team_index, &target))
+ 			{
+diff --git a/source/game/game_engine.c b/source/game/game_engine.c
+index 584bbb058..a8125ce75 100644
+--- a/source/game/game_engine.c
++++ b/source/game/game_engine.c
+@@ -603,6 +603,7 @@ struct network_game *network_game_server_get_game(struct network_game_server *se
+ #include "mcc_ui_teams.h" /* port: port/linux/game/mcc_ui_teams.c */
+ #include "server_team_switch.h" /* port: port/linux/game/server_team_switch.c */
+ #include "latency_meter.h" /* port: port/linux/game/latency_meter.c */
++#include "addons.h" /* port: port/linux/game/addons.c */
+ #include "touch_postgame.h" /* port: port/linux/game/touch_postgame.c */
+ 
+ /* network_game_globals.c's */
+@@ -7753,13 +7754,16 @@ real game_engine_get_starting_location_rating(
+ 	return default_starting_location_rate_function(player_index, starting_location);
+ }
+ 
+-/* port: the gametype's vehicles of each team (game_variant_options) */
++/* port: the gametype's vehicles of each team (game_variant_options), and
++its add-on vehicles (port/linux/game/addons.c) */
+ static byte game_engine_vehicles_placed[2][NUMBER_OF_VARIANT_VEHICLES];
++static byte game_engine_addon_vehicles_placed[2][MAXIMUM_VARIANT_ADDON_VEHICLES];
+ 
+ void game_engine_vehicle_placement_begin(
+ 	void)
+ {
+ 	csmemset(game_engine_vehicles_placed, 0, sizeof(game_engine_vehicles_placed));
++	csmemset(game_engine_addon_vehicles_placed, 0, sizeof(game_engine_addon_vehicles_placed));
+ }
+ 
+ /* a vehicle definition's type: the globals' multiplayer vehicles (warthog,
+@@ -7839,6 +7843,7 @@ boolean game_engine_vehicle_placement_allowed(
+ {
+ 	struct game_variant_options const *options = game_variant_options_get();
+ 	short side, type;
++	long definition_index;
+ 	byte set;
+ 
+ 	if (!game_engine || placement->palette_entry_index == NONE)
+@@ -7847,8 +7852,31 @@ boolean game_engine_vehicle_placement_allowed(
+ 	set = options->vehicle_set[side];
+ 	if (set == VARIANT_VEHICLE_SET_PC)
+ 		return TRUE;
+-	type = game_engine_variant_vehicle_type(TAG_BLOCK_GET_ELEMENT(palette, placement->palette_entry_index,
+-		struct scenario_object_palette_entry)->reference.index);
++	definition_index = TAG_BLOCK_GET_ELEMENT(palette, placement->palette_entry_index,
++		struct scenario_object_palette_entry)->reference.index;
++	/* an add-on's vehicle: placed by every set but none (those of one kind
++	too, as the stock gametypes' are: a mutator that adds a vehicle is on
++	to play it), and counted by a custom one (the first add-ons' only: the
++	rest as placed) */
++	if (addons_vehicle(definition_index))
++	{
++		short slot = addons_vehicle_slot(definition_index);
++
++		if (set == _game_engine_vehicles_none)
++			return FALSE;
++		if (set != VARIANT_VEHICLE_SET_CUSTOM)
++			return TRUE;
++		if (!VALID_INDEX(slot, MAXIMUM_VARIANT_ADDON_VEHICLES))
++			return TRUE;
++		if (game_engine_addon_vehicles_placed[side][slot] >=
++			MAXIMUM_VARIANT_VEHICLE_COUNT - MIN(options->addon_vehicles_fewer[side][slot], MAXIMUM_VARIANT_VEHICLE_COUNT))
++		{
++			return FALSE;
++		}
++		game_engine_addon_vehicles_placed[side][slot]++;
++		return TRUE;
++	}
++	type = game_engine_variant_vehicle_type(definition_index);
+ 	/* (the map's own: the multiplayer ones of the globals, as the Xbox
+ 	game's remap allows) */
+ 	if (set == _game_engine_vehicles_default)
+@@ -7960,6 +7988,18 @@ long game_engine_remap_vehicle(
+ 	(port/linux/game/custom_edition_objects.c) */
+ 	if (custom_edition_vehicles_by_placement())
+ 		return result;
++	/* port: and an add-on's vehicle, which no vehicle set names, is placed
++	where its mutator places it, unless the variant has no vehicles (each
++	team's set decides: game_engine_vehicle_placement_allowed;
++	port/linux/game/addons.c) */
++	{
++		if (addons_vehicle(result) && !(game_engine &&
++			game_variant_options_get()->vehicle_set[0] == _game_engine_vehicles_none &&
++			game_variant_options_get()->vehicle_set[1] == _game_engine_vehicles_none))
++		{
++			return result;
++		}
++	}
+ 	/* port: and the PC vehicle set's are every one the map places
+ 	(game_engine_vehicle_placement_allowed) */
+ 	if (game_engine && (game_variant_options_get()->vehicle_set[0] == VARIANT_VEHICLE_SET_PC ||
+@@ -8021,6 +8061,17 @@ long game_engine_remap_weapon(
+ 	long weapon_list_index =
+ 		weapon_definition_index_to_list_index(weapon_definition_index);
+ 
++	/* port: an add-on's weapon, which no weapon set names: kept by a custom
++	loadout and by the sets of every kind (normal, no sniping), and left out
++	by those of one kind (port/linux/game/addons.c) */
++	if (addons_weapon(weapon_definition_index))
++	{
++		return game_variant_options_get()->loadout == _loadout_custom ||
++			global_variant.universal_variant.weapon_set == _game_engine_weapons_normal ||
++			global_variant.universal_variant.weapon_set == _game_engine_weapons_no_sniping ?
++			weapon_definition_index : NONE;
++	}
++
+ 	if (weapon_list_index == _weapon_list_ball ||
+ 		weapon_list_index == _weapon_list_flag ||
+ 		weapon_list_index == NONE)
+@@ -9248,8 +9299,9 @@ static void handle_custom_starting_equipment(
+ }
+ 
+ /* port: a custom loadout's weapon's place in the globals' weapon list
+-(game_engine_h's _loadout_weapon_*, from the assault rifle); random: one
+-of those the map has (and port/linux/game/gun_game.c's weapons) */
++(game_engine_h's _loadout_weapon_*, from the assault rifle), or an add-on's
++weapon; random: one of those the map has (and port/linux/game/gun_game.c's
++weapons) */
+ long game_engine_loadout_weapon_definition(
+ 	byte weapon)
+ {
+@@ -9260,6 +9312,11 @@ long game_engine_loadout_weapon_definition(
+ 	};
+ 	short index;
+ 
++	/* (an add-on's: NONE if this map has it not) */
++	if (LOADOUT_WEAPON_ADDON(weapon))
++	{
++		return addons_weapon_definition((short)(weapon - _loadout_weapon_addon_first));
++	}
+ 	if (weapon == _loadout_weapon_random)
+ 	{
+ 		long available[NUMBEROF(list_indices)];
+diff --git a/source/game/game_engine.h b/source/game/game_engine.h
+index 4dec9cc5c..822735bfa 100644
+--- a/source/game/game_engine.h
++++ b/source/game/game_engine.h
+@@ -203,9 +203,17 @@ enum
+ 	_loadout_weapon_plasma_pistol,
+ 	_loadout_weapon_plasma_rifle,
+ 	_loadout_weapon_needler,
+-	NUMBER_OF_LOADOUT_WEAPONS
++	NUMBER_OF_LOADOUT_WEAPONS,
++	/* port: the weapons of the weapon add-ons of the mutators on, in their
++	order (port/linux/game/addons.c's addons_weapon_definition) */
++	_loadout_weapon_addon_first = 16,
++	MAXIMUM_LOADOUT_ADDON_WEAPONS = 8
+ };
+ 
++/* port: whether a loadout weapon is an add-on's */
++#define LOADOUT_WEAPON_ADDON(weapon) \
++	((weapon) >= _loadout_weapon_addon_first && (weapon) < _loadout_weapon_addon_first + MAXIMUM_LOADOUT_ADDON_WEAPONS)
++
+ enum
+ {
+ 	_variant_vehicle_warthog = 0,
+@@ -216,6 +224,9 @@ enum
+ 	_variant_vehicle_gun_turret,
+ 	NUMBER_OF_VARIANT_VEHICLES,
+ 	MAXIMUM_VARIANT_VEHICLE_COUNT = 4,
++	/* port: the vehicle add-ons of the mutators on that a custom vehicle set
++	counts (port/linux/game/addons.c's addons_vehicle_slot) */
++	MAXIMUM_VARIANT_ADDON_VEHICLES = 2,
+ 	/* a team's vehicles: those of a vehicle set (universal_variant's
+ 	vehicle_set values), else every one the map places, as Halo PC places
+ 	them (PC), else its counts */
+@@ -261,7 +272,8 @@ struct game_variant_options
+ 	byte vehicle_set[2];
+ 	byte vehicle_counts[2][NUMBER_OF_VARIANT_VEHICLES];
+ 	/* the weapons: the weapon set's (category), else each player starts
+-	with these (custom: _loadout_weapon_none, _random, or a weapon) */
++	with these (custom: _loadout_weapon_none, _random, a weapon, or from
++	_loadout_weapon_addon_first an add-on's) */
+ 	byte loadout;
+ 	byte primary_weapon;
+ 	byte secondary_weapon;
+@@ -291,7 +303,12 @@ struct game_variant_options
+ 	of their own team (game_engine_get_starting_location_rating). Taken from
+ 	reserved, which older builds zero and ignore: the host alone picks spawns */
+ 	boolean force_team_spawns;
+-	byte reserved[5];
++	/* port: a custom vehicle set's add-on vehicles of each team (red's and
++	blue's), as MAXIMUM_VARIANT_VEHICLE_COUNT less their count: 0, a
++	gametype's from before them, is the most (those of a set of another
++	kind: game_engine_vehicle_placement_allowed) */
++	byte addon_vehicles_fewer[2][MAXIMUM_VARIANT_ADDON_VEHICLES];
++	byte reserved[1];
+ };
+ 
+ typedef char verify_game_variant_options_size[sizeof(struct game_variant_options) == 0x2C ? 1 : -1];
+diff --git a/source/game/player_control.c b/source/game/player_control.c
+index ce3d6ee63..bb9678438 100644
+--- a/source/game/player_control.c
++++ b/source/game/player_control.c
+@@ -213,6 +213,7 @@ symbols in this file:
+ 
+ #include "real_math.h"
+ #include "passenger_camera.h" /* port: port/linux/game/passenger_camera.c; after the limit2d alias above */
++#include "mutator_scripts.h" /* port: port/linux/game/mutator_scripts.c */
+ #include "network_coop.h" /* port: port/linux/game/network_coop.c */
+ #include "dualsense_game.h" /* port: port/linux/game/dualsense_game.c */
+ 
+@@ -754,8 +755,10 @@ static void handle_one_player_input(
+ 		}
+ 
+ 		/* port: this local passenger view has no weapon zoom, including a
+-		scope held before entering the seat or enabling the setting. */
+-		if (passenger_camera_enabled(local_player_index))
++		scope held before entering the seat or enabling the setting; nor the
++		view a mutator's script asks for (port/linux/game/mutator_scripts.c). */
++		if (passenger_camera_enabled(local_player_index) ||
++			mutator_view_active(local_player_index))
+ 		{
+ 			player->zoom_level = NONE;
+ 			if (unit->unit.current_zoom_level != NONE || unit->unit.desired_zoom_level != NONE)
+diff --git a/source/game/players.c b/source/game/players.c
+index 8dc61af5e..6f7f08356 100644
+--- a/source/game/players.c
++++ b/source/game/players.c
+@@ -241,6 +241,7 @@ symbols in this file:
+ #include "network_coop.h" /* port: port/linux/game/network_coop.c */
+ #include "bots.h" /* port: port/linux/game/bots.c */
+ #include "server_team_switch.h" /* port: port/linux/game/server_team_switch.c */
++#include "mutator_scripts.h" /* port: port/linux/game/mutator_scripts.c */
+ #include "cutscene/cinematics.h" /* port: network co-op's first spawns */
+ #include "editor/editor_stubs.h"
+ #include "effects/effects.h"
+@@ -4646,7 +4647,9 @@ static void player_examine_nearby_objects(
+ 
+ 				case _object_type_weapon:
+ 				case _object_type_equipment:
+-					player_examine_nearby_item(player_index, object_indices[object_number]);
++					/* port: not a script's model, which is only drawn */
++					if (!mutator_scripts_object_local(object_indices[object_number]))
++						player_examine_nearby_item(player_index, object_indices[object_number]);
+ 					break;
+ 
+ 				case _object_type_control:
+@@ -5109,6 +5112,9 @@ void players_update_before_game(
+ 			}
+ 		}
+ 
++		/* port: a mutator's script's tick (port/linux/game/mutator_scripts.c) */
++		mutator_scripts_tick();
++
+ 		players_compute_combined_pvs(players_globals->combined_pvs_local, TRUE);
+ 		players_compute_combined_pvs(players_globals->combined_pvs, FALSE);
+ 		players_globals->local_player_count = (short)players_compute_local_player_count();
+diff --git a/source/hs/hs_compile.c b/source/hs/hs_compile.c
+index 1c558a76a..901d705fb 100644
+--- a/source/hs/hs_compile.c
++++ b/source/hs/hs_compile.c
+@@ -631,6 +631,12 @@ static void hs_tokenize_nonprimitive(
+ extern struct data_array *hs_syntax_data;
+ 
+ static struct hs_compile_globals hs_compile_globals;
++/* port: private compiler mode; never enable via scenario initialization. */
++static boolean hs_isolated_compiling;
++#include "mutator_hs.h"
++static boolean hs_isolated_program;
++
++extern int hs_isolated_function_allowed(short index);
+ 
+ char const whitespace_characters[2] = { ' ', '\t' };
+ char const eol_characters[2] = { '\n', '\r' };
+@@ -821,6 +827,163 @@ static boolean hs_get_parameter_indices(
+ 
+ 	return result;
+ }
++/* port: compile exactly one expression using native tokenizer/type checker.
++ * Caller bounds source/depth and owns syntax/source memory. No tag allocation. */
++long hs_isolated_compile(char *source, long length, short type,
++	struct data_array *syntax, char *error_text)
++{
++	struct hs_compile_globals saved = hs_compile_globals;
++	struct data_array *saved_syntax = hs_syntax_data;
++	struct hs_tokenizer tokenizer;
++	long root = NONE;
++
++	memset(&hs_compile_globals, 0, sizeof(hs_compile_globals));
++	hs_compile_globals.initialized = TRUE;
++	hs_compile_globals.compiled_source = source;
++	hs_compile_globals.compiled_source_size = length;
++	hs_compile_globals.error_offset = NONE;
++	hs_compile_globals.disallow_blocks = TRUE;
++	hs_compile_globals.disallow_sets = TRUE;
++	hs_syntax_data = syntax;
++	hs_isolated_compiling = TRUE;
++	tokenizer.cursor = source;
++	skip_whitespace(&tokenizer.cursor);
++	if (*tokenizer.cursor)
++		root = hs_tokenize(&tokenizer);
++	else
++		hs_compile_globals.error = "empty isolated expression.";
++	if (!hs_compile_globals.error)
++	{
++		skip_whitespace(&tokenizer.cursor);
++		if (*tokenizer.cursor)
++			hs_compile_globals.error = "expected exactly one expression.";
++		else if (!hs_parse(root, type) && !hs_compile_globals.error)
++			hs_compile_globals.error = "invalid isolated expression.";
++	}
++	if (hs_compile_globals.error)
++	{
++		strncpy(error_text, hs_compile_globals.error, 255);
++		error_text[255] = 0;
++		root = NONE;
++	}
++	hs_isolated_compiling = FALSE;
++	hs_syntax_data = saved_syntax;
++	hs_compile_globals = saved;
++	return root;
++}
++
++/* Tokenize with the engine; two declaration passes permit forward and recursive
++ * static calls. All block storage belongs to the bridge, never the tag heap. */
++int hs_isolated_program_compile(char *source, long length,
++	struct data_array *syntax, char *error)
++{
++	struct hs_compile_globals saved = hs_compile_globals;
++	struct data_array *saved_syntax = hs_syntax_data;
++	struct hs_tokenizer tokenizer;
++	struct scenario *scenario = global_scenario_get();
++	long roots[128], bodies[128];
++	short kinds[128], count = 0, i, j;
++	boolean success = FALSE;
++	memset(&hs_compile_globals, 0, sizeof(hs_compile_globals));
++	hs_compile_globals.initialized = TRUE;
++	hs_compile_globals.compiled_source = source;
++	hs_compile_globals.compiled_source_size = length;
++	hs_compile_globals.error_offset = NONE;
++	hs_syntax_data = syntax;
++	hs_isolated_compiling = hs_isolated_program = TRUE;
++	tokenizer.cursor = source;
++	while (!hs_compile_globals.error)
++	{
++		long root, node[5], n;
++		char *name, *kind;
++		short type;
++		skip_whitespace(&tokenizer.cursor);
++		if (!*tokenizer.cursor) break;
++		if (count == 128) { hs_compile_globals.error = "too many declarations."; break; }
++		root = hs_tokenize(&tokenizer);
++		if (hs_compile_globals.error || root == NONE) break;
++		if (TEST_FLAG(hs_syntax_get(root)->flags, _hs_syntax_node_primitive_bit))
++		{ hs_compile_globals.error = "expected a declaration."; break; }
++		n = hs_syntax_get(root)->data;
++		for (j = 0; j < 4; j++)
++		{
++			node[j] = n;
++			if (n == NONE || !TEST_FLAG(hs_syntax_get(n)->flags, _hs_syntax_node_primitive_bit)) break;
++			n = hs_syntax_get(n)->next_node_index;
++		}
++		if (j < 3) { hs_compile_globals.error = "invalid declaration."; break; }
++		kind = source + hs_syntax_get(node[0])->source_offset;
++		if (!strcmp(kind, "global"))
++		{
++			struct hs_global *g = (struct hs_global *)scenario->hs_globals.address;
++			type = string_list_find(source + hs_syntax_get(node[1])->source_offset, NUMBER_OF_HS_TYPES, hs_type_names);
++			name = source + hs_syntax_get(node[2])->source_offset;
++			n = hs_syntax_get(node[2])->next_node_index;
++			if (n == NONE || hs_syntax_get(n)->next_node_index != NONE || scenario->hs_globals.count == 64)
++			{ hs_compile_globals.error = "invalid global declaration."; break; }
++			for (j = 0; j < scenario->hs_globals.count; j++)
++				if (!strcmp(g[j].name, name)) break;
++			if (j != scenario->hs_globals.count) { hs_compile_globals.error = "duplicate global."; break; }
++			if (strlen(name) > 31 || !*name || type < _hs_type_boolean || type > _hs_type_string)
++			{ hs_compile_globals.error = "invalid global name or type."; break; }
++			strcpy(g[j].name, name); g[j].type = type;
++			g[j].initialization_expression_index = n;
++			scenario->hs_globals.count++;
++			kinds[count] = 0; bodies[count] = j;
++		}
++		else if (!strcmp(kind, "script") && j == 4 &&
++			!strcmp(source + hs_syntax_get(node[1])->source_offset, "static"))
++		{
++			struct hs_script *s = (struct hs_script *)scenario->hs_scripts.address;
++			long begin;
++			type = string_list_find(source + hs_syntax_get(node[2])->source_offset, NUMBER_OF_HS_TYPES, hs_type_names);
++			name = source + hs_syntax_get(node[3])->source_offset;
++			n = hs_syntax_get(node[3])->next_node_index;
++			if (n == NONE || scenario->hs_scripts.count == 64 || strlen(name) > 31 || !*name || type < _hs_type_void || type > _hs_type_string)
++			{ hs_compile_globals.error = "invalid static script declaration."; break; }
++			for (j = 0; j < scenario->hs_scripts.count; j++) if (!strcmp(s[j].name, name)) break;
++			if (j != scenario->hs_scripts.count) { hs_compile_globals.error = "duplicate script."; break; }
++			begin = datum_new(syntax);
++			if (begin == NONE) { hs_compile_globals.error = "syntax exhausted."; break; }
++			hs_syntax_get(begin)->flags = FLAG(_hs_syntax_node_primitive_bit);
++			hs_syntax_get(begin)->type = _hs_function_name;
++			hs_syntax_get(begin)->function_index = _hs_function_begin;
++			hs_syntax_get(begin)->next_node_index = n;
++			hs_syntax_get(begin)->source_offset = NONE;
++			hs_syntax_get(root)->data = begin;
++			strcpy(s[j].name, name); s[j].return_type = type;
++			s[j].script_type = _hs_script_static; s[j].root_expression_index = root;
++			scenario->hs_scripts.count++;
++			kinds[count] = 1; bodies[count] = j;
++		}
++		else { hs_compile_globals.error = "only globals and static scripts are allowed."; break; }
++		roots[count++] = root;
++	}
++	for (i = 0; i < count && !hs_compile_globals.error; i++)
++	{
++		long expression;
++		short type;
++		if (kinds[i])
++		{
++			struct hs_script *s = (struct hs_script *)scenario->hs_scripts.address + bodies[i];
++			expression = roots[i]; type = s->return_type;
++		}
++		else
++		{
++			struct hs_global *g = (struct hs_global *)scenario->hs_globals.address + bodies[i];
++			expression = g->initialization_expression_index; type = g->type;
++		}
++		if (!hs_parse(expression, type) && !hs_compile_globals.error)
++			hs_compile_globals.error = "invalid program expression.";
++	}
++	success = !hs_compile_globals.error;
++	if (!success) { strncpy(error, hs_compile_globals.error, 255); error[255] = 0; }
++	hs_isolated_compiling = hs_isolated_program = FALSE;
++	hs_syntax_data = saved_syntax;
++	hs_compile_globals = saved;
++	return success;
++}
++
+ /* ---------- public code */
+ 
+ 
+@@ -1169,9 +1332,15 @@ static boolean hs_parse_variable(
+ 		0x4E4,
+ 		hs_type_valid(expression->type) || expression->type==_hs_unparsed);
+ 
++	/* port: sandbox constants never resolve external or scenario globals. */
++	if (hs_isolated_compiling && !hs_isolated_program)
++		return FALSE;
++
+ 	global_index = hs_find_global_by_name(
+ 		hs_compile_globals.compiled_source + expression->source_offset);
+ 	expression->data = global_index;
++	if (hs_isolated_program && global_index != NONE && (global_index & 0x8000))
++		global_index = NONE;
+ 	if (global_index != NONE)
+ 	{
+ 		short global_type = hs_global_get_type((short)expression->data);
+@@ -1214,9 +1383,22 @@ static void hs_parse_call_predicate(
+ 
+ 	if (predicate->type != _hs_function_name)
+ 	{
+-		expression->function_index = hs_find_function_by_name(
+-			hs_compile_globals.compiled_source + predicate->source_offset);
++		/* port: a mutator's host API is found before the engine's functions, so
++		one of the same name (game_time) is the API's, not a refused engine one */
++		expression->function_index = hs_isolated_program ? mutator_hs_api_find(
++			hs_compile_globals.compiled_source + predicate->source_offset) : NONE;
++		if (expression->function_index == NONE)
++			expression->function_index = hs_find_function_by_name(
++				hs_compile_globals.compiled_source + predicate->source_offset);
+ 		predicate->type = _hs_function_name;
++		if (hs_isolated_compiling && expression->function_index != NONE &&
++			!hs_isolated_function_allowed(expression->function_index))
++		{
++			hs_compile_globals.error = "function is not allowed in isolated HS.";
++			hs_compile_globals.error_offset = predicate->source_offset;
++			expression->function_index = NONE;
++			return;
++		}
+ 		if (expression->function_index == NONE)
+ 		{
+ 			expression->function_index = hs_find_script_by_name(
+@@ -1224,6 +1406,9 @@ static void hs_parse_call_predicate(
+ 			if (expression->function_index != NONE)
+ 				SET_FLAG(expression->flags, _hs_syntax_node_script_bit, TRUE);
+ 		}
++		if (hs_isolated_compiling && !hs_isolated_program &&
++				TEST_FLAG(expression->flags, _hs_syntax_node_script_bit))
++				expression->function_index = NONE;
+ 		predicate->function_index = expression->function_index;
+ 	}
+ 	else
+@@ -2366,6 +2551,25 @@ static boolean hs_parse_nonprimitive(
+ 						result = TRUE;
+ 					}
+ 				}
++				else if (hs_isolated_program && expression->function_index >= MUTATOR_HS_API_BASE)
++				{
++					const struct mutator_hs_api *api = mutator_hs_api_get(expression->function_index);
++					long argument = predicate->next_node_index;
++					short n;
++					result = api && (!expression->type || hs_can_cast(api->return_type, expression->type));
++					if (result)
++					{
++						if (!expression->type) expression->type = api->return_type;
++						for (n = 0; n < api->argument_count && result; n++)
++						{
++							result = argument != NONE && hs_parse(argument, api->argument_types[n]);
++							if (result) argument = hs_syntax_get(argument)->next_node_index;
++						}
++						if (argument != NONE) result = FALSE;
++					}
++					if (!result && !hs_compile_globals.error)
++						hs_compile_globals.error = "invalid host function arguments or return type.";
++				}
+ 				else
+ 				{
+ 					struct hs_function_definition *function = hs_function_get(expression->function_index);
+@@ -2898,6 +3102,16 @@ boolean hs_parse(
+ 	boolean result = TRUE;
+ 	struct hs_syntax_node *expression = hs_syntax_get(expression_index);
+ 
++	/* port: no parser for strings, tags, objects or inferred globals may run. */
++	if (hs_isolated_compiling && expected_type != _hs_unparsed &&
++		(expected_type < _hs_type_void || expected_type >
++			 (hs_isolated_program ? _hs_type_string : _hs_type_long_integer)))
++	{
++		hs_compile_globals.error = "type is not allowed in isolated HS.";
++		hs_compile_globals.error_offset = expression->source_offset;
++		return FALSE;
++	}
++
+ 	match_assert(
+ 		"c:\\halo\\SOURCE\\hs\\hs_compile.c",
+ 		0x48E,
+@@ -3132,6 +3346,8 @@ boolean hs_parse_set(
+ 				short global_index = hs_find_global_by_name(
+ 					hs_compile_globals.compiled_source + variable_expression->source_offset);
+ 
++				if (hs_isolated_program && global_index != NONE && (global_index & 0x8000))
++					global_index = NONE;
+ 				if (global_index != NONE)
+ 				{
+ 					short global_type = hs_global_get_type(global_index);
+diff --git a/source/hs/hs_runtime.c b/source/hs/hs_runtime.c
+index 2f5fe94de..51ea6c34b 100644
+--- a/source/hs/hs_runtime.c
++++ b/source/hs/hs_runtime.c
+@@ -698,7 +698,16 @@ hs_typecasting_procedure typecasting_procedures[NUMBER_OF_HS_TYPES][NUMBER_OF_HS
+ 		hs_object_name_to_object_list, hs_object_name_to_object_list,
+ 	},
+ };
++#include "mutator_hs.h"
+ static struct hs_runtime_globals hs_runtime_globals;
++/* port: isolated evaluation owns the dispatch quota and result lifetime. */
++static boolean hs_isolated_running;
++static long hs_isolated_remaining;
++static long hs_isolated_steps;
++static boolean hs_isolated_failed;
++static char const *hs_isolated_fault;
++char const *hs_isolated_error(void) { return hs_isolated_fault; }
++extern int hs_isolated_function_allowed(short index);
+ 
+ /* per-type fallbacks used when an external global has no backing address */
+ extern boolean const _hs_type_boolean_default;
+@@ -1434,9 +1443,10 @@ static boolean hs_stack_push(
+ 		((byte *)thread->stack+thread->stack->size+sizeof(struct hs_stack_frame));
+ 
+ 	/* port: MCC uses its own bound; Xbox/CE keep the inline stack limit. */
+-	match_hs_assert("c:\\halo\\SOURCE\\hs\\hs_runtime.c", 0x35e, thread_index,
+-		(byte *) (new_frame+1)<mcc_hs_stack_end(thread),
+-		"stack overflow.");
++	if (!hs_isolated_running)
++		match_hs_assert("c:\\halo\\SOURCE\\hs\\hs_runtime.c", 0x35e, thread_index,
++			(byte *) (new_frame+1)<mcc_hs_stack_end(thread),
++			"stack overflow.");
+ 
+ 	/* port: a frame past the thread's stack isn't pushed (it would be
+ 	written over the next thread's datum): the thread is ended instead */
+@@ -1464,6 +1474,13 @@ static void hs_stack_overflow(
+ {
+ 	struct hs_thread_datum *thread = hs_thread_get(thread_index);
+ 
++	if (hs_isolated_running)
++	{
++		hs_isolated_failed = TRUE;
++		hs_isolated_fault = "native HS stack overflow (4096-byte isolated thread stack)";
++		SET_FLAG(thread->flags, _hs_thread_stack_overflow_bit, TRUE);
++		return;
++	}
+ 	if (!TEST_FLAG(thread->flags, _hs_thread_stack_overflow_bit))
+ 	{
+ 		error(_error_silent, "a problem occurred while executing the script %s: stack overflow. (it was stopped)",
+@@ -1987,7 +2004,8 @@ void hs_return(
+ 
+ 	if (!TEST_FLAG(expression->flags, _hs_syntax_node_script_bit))
+ 	{
+-		return_type = hs_function_get(expression->index)->return_type;
++		const struct mutator_hs_api *api = hs_isolated_running ? mutator_hs_api_get(expression->index) : NULL;
++			return_type = api ? api->return_type : hs_function_get(expression->index)->return_type;
+ 	}
+ 	else
+ 	{
+@@ -2815,13 +2833,26 @@ static void hs_thread_main(
+ 
+ 	while (thread->stack!=(struct hs_stack_frame *)thread->stack_data &&
+ 		thread->sleep_until>=0 &&
+-		(!game_in_progress() || thread->sleep_until<=game_time_get()) &&
++		(hs_isolated_running || !game_in_progress() || thread->sleep_until<=game_time_get()) &&
+ 		hs_runtime_globals.initialized)
+ 	{
+ 		struct hs_syntax_node *expression = hs_syntax_get(thread->stack->expression_index);
+ 		boolean initialize = TEST_FLAG(thread->flags, _hs_thread_in_function_call_bit);
+ 		long index_count;
+ 
++		/* port: budget is checked before every native evaluator dispatch. */
++		if (hs_isolated_running)
++		{
++			if (hs_isolated_remaining-- <= 0 ||
++				(!TEST_FLAG(expression->flags, _hs_syntax_node_script_bit) &&
++				 !hs_isolated_function_allowed(expression->index)))
++			{
++				hs_isolated_failed = TRUE;
++				break;
++			}
++			hs_isolated_steps++;
++		}
++
+ 		thread->stack->size = 0;
+ 		SET_FLAG(thread->flags, _hs_thread_in_function_call_bit, FALSE);
+ 
+@@ -2834,7 +2865,23 @@ static void hs_thread_main(
+ 		/* port: MCC's additional functions are past the table's (mcc_scripts.c) */
+ 		if (!TEST_FLAG(expression->flags, _hs_syntax_node_script_bit) && mcc_script_function(expression->index))
+ 			index_count = expression->index + 1;
+-		if (expression->index<0 || expression->index>=index_count)
++		if (hs_isolated_running && mutator_hs_api_get(expression->index) &&
++			!TEST_FLAG(expression->flags, _hs_syntax_node_script_bit))
++		{
++			const struct mutator_hs_api *api = mutator_hs_api_get(expression->index);
++			long value = 0;
++			long *arguments = NULL;
++			if (api->argument_count)
++				arguments = hs_arguments_evaluate(thread_index, api->argument_count,
++					api->argument_types, initialize);
++			if (!api->argument_count || arguments)
++			{
++				if (!mutator_hs_api_call(expression->index, arguments, &value))
++				{ hs_isolated_failed = TRUE; break; }
++				hs_return(thread_index, value);
++			}
++		}
++		else if (expression->index<0 || expression->index>=index_count)
+ 		{
+ 			hs_syntax_error(thread_index);
+ 		}
+@@ -2861,6 +2908,9 @@ static void hs_thread_main(
+ 		frames are let go, and a script's thread doesn't run again */
+ 		if (TEST_FLAG(thread->flags, _hs_thread_stack_overflow_bit))
+ 		{
++			/* port: retain failure before the ordinary scheduler clears flags. */
++			if (hs_isolated_running)
++				hs_isolated_failed = TRUE;
+ 			/* port: an MCC thread's own storage (mcc_script_threads.inl) */
+ 			mcc_hs_release_thread(thread_index);
+ 			thread->stack = (struct hs_stack_frame *)thread->stack_data;
+@@ -2879,7 +2929,8 @@ static void hs_thread_main(
+ 				thread->sleep_until = NONE;
+ 			}
+ 		}
+-		else if (thread->type==_hs_thread_type_console_command)
++		else if (thread->type==_hs_thread_type_console_command &&
++			!hs_isolated_running)
+ 		{
+ 			hs_thread_delete(thread_index);
+ 		}
+@@ -2890,6 +2941,57 @@ static void hs_thread_main(
+ 	return;
+ }
+ 
++/* port: use the native stack/evaluators, with private threads and no scheduler. */
++int hs_isolated_evaluate(long expression, struct data_array *threads,
++	long budget, long *value, long *steps)
++{
++	struct hs_runtime_globals saved = hs_runtime_globals;
++	struct data_array *saved_threads = hs_thread_data;
++	struct data_array *saved_globals = hs_global_data;
++	struct hs_thread_datum *thread;
++	long index;
++	int success = FALSE;
++
++	hs_thread_data = threads;
++	data_delete_all(threads);
++	if (mutator_hs_program_globals()) hs_global_data = mutator_hs_program_globals();
++	memset(&hs_runtime_globals, 0, sizeof(hs_runtime_globals));
++	hs_runtime_globals.initialized = TRUE;
++	hs_runtime_globals.executing_thread_index = NONE;
++	hs_isolated_running = TRUE;
++	hs_isolated_remaining = budget;
++	hs_isolated_steps = 0;
++	hs_isolated_failed = FALSE;
++	hs_isolated_fault = NULL;
++	index = datum_new(threads);
++	if (index != NONE)
++	{
++		thread = hs_thread_get(index);
++		thread->stack = (struct hs_stack_frame *)thread->stack_data;
++		thread->stack->previous = NULL;
++		thread->stack->size = 0;
++		thread->stack->expression_index = NONE;
++		thread->type = _hs_thread_type_console_command;
++		thread->script_index = NONE;
++		thread->flags = 0;
++		thread->sleep_until = 0;
++		hs_evaluate(index, expression, &thread->result);
++		if (TEST_FLAG(thread->flags, _hs_thread_in_function_call_bit))
++			hs_thread_main(index);
++		success = !hs_isolated_failed &&
++			!TEST_FLAG(thread->flags, _hs_thread_stack_overflow_bit) &&
++			thread->stack == (struct hs_stack_frame *)thread->stack_data;
++		if (success)
++			*value = thread->result;
++	}
++	*steps = hs_isolated_steps;
++	hs_isolated_running = FALSE;
++	hs_runtime_globals = saved;
++	hs_thread_data = saved_threads;
++	hs_global_data = saved_globals;
++	return success;
++}
++
+ static void hs_script_evaluate(
+ 	short script_index,
+ 	long thread_index,
+@@ -2969,9 +3071,10 @@ static void *hs_stack_allocate(
+ 	match_hs_assert("c:\\halo\\SOURCE\\hs\\hs_runtime.c", 0x37e, thread_index,
+ 		size, "attempt to allocate zero space from the stack.");
+ 	/* port: MCC uses its own bound; Xbox/CE keep the inline stack limit. */
+-	match_hs_assert("c:\\halo\\SOURCE\\hs\\hs_runtime.c", 0x37f, thread_index,
+-		frame->data+frame->size+size<=mcc_hs_stack_end(thread),
+-		"stack overflow.");
++	if (!hs_isolated_running)
++		match_hs_assert("c:\\halo\\SOURCE\\hs\\hs_runtime.c", 0x37f, thread_index,
++			frame->data+frame->size+size<=mcc_hs_stack_end(thread),
++			"stack overflow.");
+ 
+ 	/* port: none past the thread's stack (hs_stack_overflow); the caller
+ 	returns on NULL */
+diff --git a/source/interface/hud_draw.c b/source/interface/hud_draw.c
+index 4510b0ecd..b84f4ad78 100644
+--- a/source/interface/hud_draw.c
++++ b/source/interface/hud_draw.c
+@@ -111,6 +111,7 @@ symbols in this file:
+ #include "cache_file_formats.h" /* port: port/linux/game/cache_file_formats.c */
+ #include "custom_edition_cache.h"
+ #include "custom_edition_hud_draw.h" /* port: port/linux/game/custom_edition_hud_draw.c */
++#include "addons.h" /* port: port/linux/game/addons.c */
+ #include "view_fov.h" /* port: port/linux/game/view_fov.c */
+ 
+ /* ---------- constants */
+@@ -712,15 +713,19 @@ static void hud_draw_multitexture_overlay(
+ 			texels, so the 0 to 1 that the element's (not interface) bitmap
+ 			spans becomes the map's width and height: Halo PC's interface
+ 			bitmaps are linear at any size, and bigass_v3's dynamic DMR reticle
+-			drew as a square. This build's maps keep the Xbox's scale */
+-			if (custom_edition_cache_tags_loaded() && TEST_FLAG(parameters.map[map_index]->flags, _bitmap_linear_bit))
++			drew as a square. This build's maps keep the Xbox's scale, but for
++			an add-on's bitmaps, which are Halo PC's (port/linux/game/addons.c),
++			and so do a Custom Edition map's stock tags (stock_tags.c) */
++			if (addons_bitmap_is_halo_pc(parameters.map[map_index]) &&
++				TEST_FLAG(parameters.map[map_index]->flags, _bitmap_linear_bit))
+ 			{
+ 				parameters.map_texture_scale[map_index].i =
+ 					(real)parameters.map[map_index]->width;
+ 				parameters.map_texture_scale[map_index].j =
+ 					(real)parameters.map[map_index]->height;
+ 			}
+-			else if (!custom_edition_cache_tags_loaded() && non_power_of_two)
++			else if (!addons_bitmap_is_halo_pc(parameters.map[map_index]) &&
++				non_power_of_two)
+ 			{
+ 				parameters.map_texture_scale[map_index].i =
+ 					1.0f/(real)parameters.map[map_index]->width;
+@@ -791,8 +796,8 @@ static void hud_draw_multitexture_overlay(
+ 
+ 	/* port: Halo PC adds a Custom Edition overlay's color weighted by its
+ 	alpha, where those overlays keep their shape (bigass_v3's dynamic DMR
+-	reticle added its whole square) */
+-	parameters.alpha_weighted = custom_edition_cache_tags_loaded() &&
++	reticle added its whole square), and an add-on's overlay (addons.c) */
++	parameters.alpha_weighted = addons_bitmap_is_halo_pc(parameters.map[0]) &&
+ 		parameters.framebuffer_blend_function == _shader_framebuffer_blend_function_add;
+ 	/* port: and an MCC map's, as Custom Edition's */
+ 	if (mcc_cache_tags_loaded())
+@@ -1646,8 +1651,10 @@ static void hud_draw_bitmap_internal(
+ 	parameters.map[0] = (struct bitmap_data *)bitmap;
+ 
+ 	/* port: shared CE HUD sheets need meter channels only for this draw
+-	(port/linux/src/xbox_textures.c), leaving their static artwork intact. */
+-	halo_custom_edition_hud_meter(meter_parameters && custom_edition_cache_tags_loaded());
++	(port/linux/src/xbox_textures.c), leaving their static artwork intact;
++	and an add-on's meters, which are Halo PC's (port/linux/game/addons.c) */
++	halo_custom_edition_hud_meter(meter_parameters &&
++		addons_bitmap_is_halo_pc((struct bitmap_data const *)bitmap));
+ 	rasterizer_psuedo_dynamic_screen_quad_draw(&parameters, vertices);
+ 	halo_custom_edition_hud_meter(FALSE); /* port: end the CE meter draw scope */
+ 
+diff --git a/source/interface/hud_messaging.c b/source/interface/hud_messaging.c
+index 2915f0087..a076e1791 100644
+--- a/source/interface/hud_messaging.c
++++ b/source/interface/hud_messaging.c
+@@ -150,6 +150,7 @@ symbols in this file:
+ #include "text/unicode.h"
+ int config_boolean(const char *name); /* port: port/linux/src/port_config.c */
+ #include "network_coop.h" /* port: port/linux/game/network_coop.c */
++#include "addons.h" /* port: port/linux/game/addons.c */
+ #include "controller_remap.h" /* port: port/linux/game/controller_remap_game.c */
+ 
+ #include <stddef.h>
+@@ -536,7 +537,10 @@ static void render_state_bitmap(
+ 	pixel32 color,
+ 	struct icon_hud_element_definition const *icon)
+ {
+-	long bitmap_group_index = hud_globals->messaging.messaging_icons.index;
++	/* port: an add-on weapon's icon is a sprite of the messaging icons of the
++	map it was made from (port/linux/game/addons.c) */
++	long bitmap_group_index = addons_messaging_icons(icon) != NONE ? addons_messaging_icons(icon) :
++		hud_globals->messaging.messaging_icons.index;
+ 	long frame_index = 0;
+ 	struct bitmap_data const *bitmap = NULL;
+ 	real_rectangle2d const *clip = NULL;
+diff --git a/source/interface/hud_weapon.c b/source/interface/hud_weapon.c
+index b54779376..9d9a514e5 100644
+--- a/source/interface/hud_weapon.c
++++ b/source/interface/hud_weapon.c
+@@ -54,6 +54,7 @@ symbols in this file:
+ 
+ #include "cseries/cseries.h"
+ #include "passenger_camera.h" /* port: port/linux/game/passenger_camera.c */
++#include "mutator_scripts.h" /* port: port/linux/game/mutator_scripts.c */
+ #include "cseries/errors.h"
+ #include "bitmaps/bitmap_group.h"
+ #include "cache/texture_cache.h"
+@@ -992,6 +993,10 @@ static void crosshairs_draw(
+ 	long stack_buffer[STACK_BUFFER_LENGTH];
+ 	boolean firing_active = FALSE;
+ 
++	/* port: no reticle if a mutator's script's view has none
++	(port/linux/game/mutator_scripts.c) */
++	if (!mutator_view_crosshair(player->local_player_index))
++		return;
+ 	/* port: project the passenger's shot once for all pieces of its reticle */
+ 	if (!passenger_camera_reticle_begin(player->local_player_index, weapon_index))
+ 		return;
+diff --git a/source/interface/ui_widget.c b/source/interface/ui_widget.c
+index 5f1fe29aa..f9951b789 100644
+--- a/source/interface/ui_widget.c
++++ b/source/interface/ui_widget.c
+@@ -1468,6 +1468,10 @@ static void widget_instance_process_one_event_recursive(
+ 	boolean *return_widget_deleted);
+ static boolean ui_check_for_pause_game(
+ 	void);
++static boolean spinner_string_list_kills_to_win(
++	long string_list_index);
++static boolean spinner_string_list_loadout_weapons(
++	long string_list_index);
+ static long spinner_string_list_extra_count(
+ 	long string_list_index);
+ static wchar_t *spinner_string_list_get_string(
+@@ -1482,6 +1486,17 @@ Edition maps' display indices (custom_edition_maps.c keeps them below 0x7000) */
+ #define SPINNER_EXTRA_DESCRIPTION_BASE 0x7000
+ /* ... and the pixels a spinner with extra items is wider (for three digits) */
+ #define SPINNER_EXTRA_WIDTH 12
++/* ... and the description of a custom loadout's add-on weapons, and of the
++custom vehicle set's add-on vehicles' rows (port/linux/game/menu_functions.c's
++ADDON_VEHICLE_DESCRIPTION) */
++#define SPINNER_ADDON_WEAPON_DESCRIPTION (SPINNER_EXTRA_DESCRIPTION_BASE + 0x80)
++#define SPINNER_ADDON_VEHICLE_DESCRIPTION (SPINNER_EXTRA_DESCRIPTION_BASE + 0x81)
++
++/* port: a custom loadout's weapons' spinners list the weapon add-ons of the
++mutators on after the stock weapons: how many, and their names
++(port/linux/game/menu_functions.c) */
++long menus_loadout_addon_count(void);
++wchar_t const *menus_loadout_addon_name(long index);
+ 
+ /* port: the strings a spinner's string list has past the tag's own, as more
+ items: the higher kills to win of the Slayer game type editor
+@@ -5467,6 +5482,18 @@ static void widget_instance_render_text_box(
+ 		{
+ 			string = (wchar_t *)kills_to_win_extra_descriptions[string_list_index - SPINNER_EXTRA_DESCRIPTION_BASE];
+ 		}
++		if (string_list_index == SPINNER_ADDON_WEAPON_DESCRIPTION)
++			string = L"A weapon a mutator adds. Each player starts\r\nwith it, where the map has it.";
++		if (string_list_index == SPINNER_ADDON_VEHICLE_DESCRIPTION)
++			string = L"Up to this many of a mutator's vehicle spawn\r\nwhere the mutator places it.";
++		/* port: a string list index past its strings gives no string: shown
++		empty (named in the log, to find what sets the index) */
++		if (!string || string == (wchar_t *)-1)
++		{
++			error(_error_silent, "text box '%s': no string at index %d of its list",
++				widget->name ? widget->name : "?", (long)string_list_index);
++			string = (wchar_t *)L"";
++		}
+ 		length = ustrlen(string);
+ 		widget->parameters.text_box.text = pool_resize_pointer(
+ 			widget_memory_pool,
+@@ -5692,9 +5719,9 @@ static void widget_instance_render_spinner_list(
+ 
+ 		csmemset(&parameters, 0, sizeof(parameters));
+ 		bounds = definition->list_header_bounds;
+-		/* port: a spinner with extra items is wider, to the left, its arrow
+-		with it */
+-		if (spinner_string_list_extra_count(definition->text_label_string_list.index))
++		/* port: a spinner with extra items of three digits is wider, to the
++		left, its arrow with it */
++		if (spinner_string_list_kills_to_win(definition->text_label_string_list.index))
+ 		{
+ 			bounds.x0 -= SPINNER_EXTRA_WIDTH;
+ 			bounds.x1 -= SPINNER_EXTRA_WIDTH;
+@@ -5820,7 +5847,7 @@ static void widget_instance_render_spinner_list(
+ 				bounds.y0 += offset.y;
+ 				/* port: a spinner with extra items (three digits) is wider, to the
+ 				left */
+-				if (spinner_string_list_extra_count(definition->text_label_string_list.index))
++				if (spinner_string_list_kills_to_win(definition->text_label_string_list.index))
+ 				{
+ 					bounds.x0 -= SPINNER_EXTRA_WIDTH;
+ 					clip.x0 -= SPINNER_EXTRA_WIDTH;
+@@ -7799,14 +7826,30 @@ void render_ui_widgets(
+ /* ---------- private code */
+ 
+ 
++/* whether the string list is the Slayer editor's kills to win (its extra
++items three digits: a wider spinner), and a custom loadout's weapons' (the
++port's menus' own, port/linux/game/menu_tags.c's pc\ tags) */
++static boolean spinner_string_list_kills_to_win(
++	long string_list_index)
++{
++	return string_list_index != NONE && !csstrcmp(tag_get_name(string_list_index),
++		"ui\\shell\\main_menu\\settings_select\\multiplayer_setup\\playlist_edit\\slayer_edit\\var_kills_to_win");
++}
++
++static boolean spinner_string_list_loadout_weapons(
++	long string_list_index)
++{
++	return string_list_index != NONE && !csstrcmp(tag_get_name(string_list_index),
++		"pc\\main_menu\\settings_select\\multiplayer_setup\\item_options_edit\\var_loadout_weapon");
++}
++
+ static long spinner_string_list_extra_count(
+ 	long string_list_index)
+ {
+-	if (string_list_index != NONE && !csstrcmp(tag_get_name(string_list_index),
+-		"ui\\shell\\main_menu\\settings_select\\multiplayer_setup\\playlist_edit\\slayer_edit\\var_kills_to_win"))
+-	{
++	if (spinner_string_list_kills_to_win(string_list_index))
+ 		return NUMBEROF(kills_to_win_extra_strings);
+-	}
++	if (spinner_string_list_loadout_weapons(string_list_index))
++		return menus_loadout_addon_count();
+ 	return 0;
+ }
+ 
+@@ -7827,10 +7870,13 @@ short ui_widget_spinner_extra_description(
+ 	struct widget_instance *spinner,
+ 	short item_index)
+ {
++	struct ui_widget_definition *definition = ui_widget_definition_get(spinner->definition_tag_index);
+ 	short own = ui_widget_spinner_own_item_count(spinner);
+ 
+ 	if (item_index < own)
+ 		return NONE;
++	if (spinner_string_list_loadout_weapons(definition->text_label_string_list.index))
++		return SPINNER_ADDON_WEAPON_DESCRIPTION;
+ 	return (short)(SPINNER_EXTRA_DESCRIPTION_BASE + item_index - own);
+ }
+ 
+@@ -7844,6 +7890,8 @@ static wchar_t *spinner_string_list_get_string(
+ 	if (string_list && string_index >= string_list->strings.count &&
+ 		string_index - string_list->strings.count < spinner_string_list_extra_count(string_list_index))
+ 	{
++		if (spinner_string_list_loadout_weapons(string_list_index))
++			return (wchar_t *)menus_loadout_addon_name(string_index - string_list->strings.count);
+ 		return (wchar_t *)kills_to_win_extra_strings[string_index - string_list->strings.count];
+ 	}
+ 	return unicode_string_list_get_string(string_list_index, string_index);
+diff --git a/source/networking/network_client_manager.c b/source/networking/network_client_manager.c
+index a6aeb2cf3..be845f491 100644
+--- a/source/networking/network_client_manager.c
++++ b/source/networking/network_client_manager.c
+@@ -388,6 +388,7 @@ symbols in this file:
+ #include "networking/network_connection.h"
+ #include "networking/network_game_globals.h"
+ #include "networking/network_game_manager.h"
++#include "mutator_protocol.h"
+ #include "third_person_protocol.h" /* port: port/linux/game/third_person_protocol.c */
+ void network_game_client_reset_settings_staging(void); /* port: discard partial settings across connections */
+ #include "mcc_cache.h" /* port: MCC-only origin-change admission guard */
+@@ -936,6 +937,7 @@ void network_game_client_dispose(
+ 	if (client)
+ 	{
+ 		network_game_client_reset_settings_staging(); /* port: discard partial old-host settings */
++		mutator_session_client_clear();
+ 		third_person_session_client_clear(); /* port: discard camera permission too */
+ 		mcc_identity_disconnect(); /* port: discard the MCC session's local binding */
+ 		if (client->connection)
+@@ -2149,13 +2151,14 @@ boolean network_game_client_initiate_join_game(
+ 		 * advertisement, which is not an entry in available_games. */
+ 		if (global_network_game_server_get() &&
+ 			address->address.long_words[0] == IPV4_LOOPBACK_ADDRESS)
+-			camera_version = third_person_session_version(game->map.name);
++			camera_version = mutator_session_version(game->map.name);
+ 		else for (advertised_index = 0; advertised_index < MAXIMUM_NETWORK_ADVERTISED_GAMES; advertised_index++)
+ 			if (game == &client->available_games[advertised_index])
+ 			{
+ 				camera_version = network_game_client_advertised_versions[advertised_index].version;
+ 				break;
+ 			}
++		mutator_session_client_begin(camera_version);
+ 		third_person_session_client_begin(camera_version); /* port: host state owns loopback mode */
+ 	}
+ 	client->join_in_progress = TRUE;
+@@ -2185,6 +2188,7 @@ boolean network_game_client_initiate_join_game(
+ 	else
+ 	{
+ 		client->join_in_progress = FALSE;
++		mutator_session_client_clear();
+ 		third_person_session_client_clear(); /* port: failed connection grants no camera permission */
+ 		display_error_when_main_menu_loaded(7);
+ 		network_event(
+@@ -2323,6 +2327,7 @@ void network_game_client_reset(
+ 		0x4EE,
+ 		client);
+ 
++	mutator_session_client_clear();
+ 	third_person_session_client_clear(); /* port: a reset ends the selected camera session */
+ 	network_game_invalidate(&client->game);
+ 
+@@ -2408,7 +2413,7 @@ void network_game_client_rejected_by_game(
+ 	word rejection_code)
+ {
+ 	const char *reason = "<unknown>";
+-	boolean camera_retry = third_person_session_active(); /* port: retain only for the same-host pass retry */
++	unsigned int retry_version = mutator_session_version(NULL); /* port: same-host pass retry only */
+ 
+ 	match_assert(
+ 		"c:\\halo\\SOURCE\\networking\\network_client_manager.c",
+@@ -2504,7 +2509,8 @@ void network_game_client_rejected_by_game(
+ 		if (joining)
+ 		{
+ 			/* port: the temporary advertisement has no camera metadata; this is the same host. */
+-			third_person_session_client_begin(camera_retry ? THIRD_PERSON_PROTOCOL_VERSION : 0);
++			mutator_session_client_begin(retry_version);
++			third_person_session_client_begin(retry_version);
+ 			network_event("joining again with a Discord account's pass");
+ 			network_game_client_joined_again_with_link = TRUE;
+ 			return;
+@@ -3005,6 +3011,7 @@ static boolean network_game_client_idle_joining(
+ 				struct message_client_join_game_request join_game_request;
+ 				message_header *message;
+ 				word camera_join[THIRD_PERSON_PROTOCOL_JOIN_MAX / sizeof(word)]; /* port: required camera admission */
++				word mutator_join[MUTATOR_PROTOCOL_JOIN_MAX / sizeof(word)];
+ 
+ 				csmemset(&join_game_request, 0, sizeof(join_game_request));
+ 				join_game_request.network_version = HALO_PORT_NETWORK_VERSION; /* port: explicit shared agreement */
+@@ -3043,6 +3050,8 @@ static boolean network_game_client_idle_joining(
+ 					sizeof(join_game_request));
+ 				if (message && third_person_session_active()) /* port: only negotiated camera sessions */
+ 					message = (message_header *)third_person_protocol_join(message, GET_MESSAGE_SIZE(*message), camera_join);
++				if (message && mutator_session_active())
++					message = (message_header *)mutator_protocol_join(message, GET_MESSAGE_SIZE(*message), mutator_join);
+ 				if (message)
+ 				{
+ 					if (network_game_client_write(
+@@ -3347,7 +3356,7 @@ boolean network_game_client_advertised_game_compatible(
+ 	theirs = network_game_client_advertised_versions[game_index].version;
+ 	distributed = (network_game_client_advertised_versions[game_index].flags &
+ 		HALO_PORT_ADVERTISED_DISTRIBUTED_FLAG) != 0;
+-	if (third_person_session_compatible(game->map.name, theirs,
++	if (mutator_session_compatible(game->map.name, theirs,
+ 		network_game_client_advertised_versions[game_index].flags)) /* port: exact base or camera agreement */
+ 	{
+ 		network_event("joining a host of network version %u", theirs);
+@@ -3367,7 +3376,13 @@ void network_game_client_tell_version(
+ 	unsigned int ours = HALO_PORT_NETWORK_VERSION;
+ 	char message[600]; /* port: room for the experimental branch's compatibility notice */
+ 
+-	if (theirs == ours)
++	if (theirs == MUTATOR_PROTOCOL_VERSION || theirs == MUTATOR_CAMERA_PROTOCOL_VERSION)
++	{
++		csprintf(message, "This host uses opt-in mutators%s (network version %u).\n\n"
++			"Join with a matching mutator-capable build. The host must enable network.mutators before creating the session.",
++			theirs == MUTATOR_CAMERA_PROTOCOL_VERSION ? " and third-person camera" : "", theirs);
++	}
++	else if (theirs == ours)
+ 	{
+ 		csprintf(message,
+ 			"The host is using the lockstep network code, which this version no longer has.\n\n"
+diff --git a/source/networking/network_server_manager.c b/source/networking/network_server_manager.c
+index 118da979b..f3a161bca 100644
+--- a/source/networking/network_server_manager.c
++++ b/source/networking/network_server_manager.c
+@@ -480,6 +480,8 @@ symbols in this file:
+ #include "cache/cache_files.h"
+ #include "interface/player_ui.h"
+ #include "third_person.h" /* port: port/linux/game/third_person_policy.c */
++#include "mutator_protocol.h"
++#include "mutator_share.h"
+ #include "third_person_protocol.h" /* port: session compatibility lifecycle */
+ #include "tag_files/tag_files.h"
+ #include "map_share.h" /* port: port/linux/game/map_share.c */
+@@ -489,6 +491,7 @@ symbols in this file:
+ 
+ /* port: internet play's Discord presence (port/linux/src/p2p.c), and the
+ server browser's listing of a public game (p2p_lobby.c) */
++void p2p_set_game_network_version(unsigned int version);
+ void p2p_set_game_player_counts(int count, int maximum);
+ void p2p_set_game_listing(const char *name, const char *map, const char *gametype, int engine_type, int kind,
+ 	int open, int in_progress, int has_teams);
+@@ -1392,6 +1395,7 @@ struct network_game_server *network_game_server_create(
+ 			/* port: every match path, including quickstart and co-op, starts
+ 			with the host's camera rule. Subsequent rounds retain it. */
+ 			third_person_session_host_begin();
++			mutator_session_host_begin();
+ 			if (third_person_session_active())
+ 				server->game.cooperative_flags |= third_person_host_policy() << THIRD_PERSON_POLICY_SHIFT;
+ 
+@@ -1443,7 +1447,9 @@ struct network_game_server *network_game_server_create(
+ void network_game_server_dispose(
+ 	struct network_game_server *server)
+ {
++	mutator_session_host_end();
+ 	third_person_session_host_end(); /* port: discard the prior camera contract */
++	p2p_set_game_network_version(HALO_PORT_NETWORK_VERSION);
+ 	bots_network_session_end(); /* port: bot policy belongs to this host alone */
+ 	match_assert(NETWORK_SERVER_MANAGER_FILE, 0x120, server);
+ 
+@@ -1643,6 +1649,7 @@ static void network_game_server_list(
+ 	}
+ 	/* (the scenario's name, not its path, when no MCC title is available) */
+ 	/* port: (and its OpenCE gametype's kind: port/linux/game/game_modes.c) */
++	p2p_set_game_network_version(mutator_session_version(game->map.name));
+ 	p2p_set_game_listing(name, map_label, gametype, game->variant.game_engine_index,
+ 		game_modes_kind(&game->variant, &game->variant_options), open, in_progress,
+ 		game->variant.universal_variant.teams);
+@@ -2040,6 +2047,7 @@ boolean network_game_server_start_network_game(
+ 	/* port: an MCC check still in progress is a successful idle, not a failed
+ 	connection. Keep the countdown pending until its validated settings are sent. */
+ 	if (mcc_ui_network_map_pending(server)) return TRUE;
++	mutator_session_lock();
+ 	third_person_session_lock(); /* port: non-menu hosts also fix the session contract before starting */
+ 
+ 	if (server->sent_start_game_message == FALSE)
+@@ -2463,6 +2471,8 @@ address, real address or hardware id) */
+ 			{
+ 				struct transport_address address = { { { 0 } } };
+ 
++				mutator_share_machine_reset(machine_index);
++
+ 				network_connection_get_address(
+ 					machine->connection,
+ 					&address,
+@@ -3999,6 +4009,7 @@ boolean network_game_server_remove_client_machine_from_game(
+ 	match_assert(NETWORK_SERVER_MANAGER_FILE, 0x230, client);
+ 	/* port: release MCC transfers before this connection slot is reused */
+ 	mcc_share_game_peer_left(client);
++	mutator_share_machine_reset(client->machine_index);
+ 
+ 	if (_network_game_server_state_ingame == server->state)
+ 	{
+@@ -4197,6 +4208,7 @@ boolean network_game_server_remove_machine_from_game(
+ 	{
+ 		int i;
+ 
++		mutator_share_machine_reset(machine->machine_index);
+ 		for (i = 0; i < MAXIMUM_NETWORK_MACHINE_COUNT; i++)
+ 		{
+ 			if (server->client_machines[i].machine_index == machine->machine_index)
+@@ -4926,6 +4938,7 @@ static void network_game_server_variant_options(
+ 		*options = *player_ui_get_game_variant_options();
+ 	else
+ 		game_variant_options_default(variant, options);
++	game_modes_options_sanitize(options);
+ }
+ 
+ static boolean network_game_server_setup_game_from_playlist(
+@@ -5039,6 +5052,7 @@ static boolean network_game_server_add_new_client(
+ 					}
+ 					else
+ 					{
++						mutator_share_machine_reset(i);
+ 						server->client_machines[i].connection = new_connection;
+ 						network_game_invalidate_machine(&server->game, i);
+ 						server->client_machines[i].machine_index = (short)i;
+diff --git a/source/networking/network_server_message_handler.c b/source/networking/network_server_message_handler.c
+index 1054acc8e..27a7a6ddb 100644
+--- a/source/networking/network_server_message_handler.c
++++ b/source/networking/network_server_message_handler.c
+@@ -260,6 +260,7 @@ symbols in this file:
+ #include "networking/network_connection.h"
+ #include "networking/network_game_globals.h"
+ #include "networking/network_game_manager.h"
++#include "mutator_protocol.h"
+ #include "third_person_protocol.h" /* port: port/linux/game/third_person_protocol.c */
+ #include "mcc_identity.h" /* port: attach MCC content identity to host settings */
+ #include "bots.h" /* port: host-owned population reporting and replaceable capacity */
+@@ -1195,6 +1196,7 @@ boolean network_game_server_handle_client_message(
+ 	word message_type;
+ 	byte packet_type;
+ 	word camera_join[THIRD_PERSON_PROTOCOL_JOIN_MAX / sizeof(word)], camera_join_size; /* port */
++	word mutator_join[MUTATOR_PROTOCOL_JOIN_MAX / sizeof(word)], mutator_join_size;
+ 
+ 	/* port: the size comes from the wire, and an assert is no check (an
+ 	empty message read its packet type from before the buffer): the machine
+@@ -1206,6 +1208,26 @@ boolean network_game_server_handle_client_message(
+ 		return FALSE;
+ 	}
+ 
++	/* An envelope is never ordinary traffic, including on a stock host or
++	an already admitted connection. Reject before custom-message dispatch. */
++	if (GET_MESSAGE_TYPE(*message) == 2 && ((byte *)message)[2] == MUTATOR_PROTOCOL_JOIN_KIND &&
++		(!mutator_session_active() || network_game_server_client_machine_is_joined_to_game(server, machine)))
++		return FALSE;
++
++	/* port: unwrap the outer mutator agreement before the camera gate. No
++	ordinary join may reach token/slot admission in an opt-in session. */
++	if (mutator_session_active() && !network_game_server_client_machine_is_joined_to_game(server, machine))
++	{
++		if (!mutator_protocol_unwrap(message, message_buffer_size, mutator_join, &mutator_join_size))
++		{
++			network_event("mutator admission rejected: matching opt-in protocol %u required",
++				mutator_session_version(NULL));
++			return FALSE;
++		}
++		message = mutator_join;
++		message_buffer_size = (short)mutator_join_size;
++	}
++
+ 	/* port: camera sessions require compatibility before ordinary admission.
+ 	The normal join handler still owns tokens, bans and slots. */
+ 	if (third_person_session_active() && !network_game_server_client_machine_is_joined_to_game(server, machine))
+@@ -1879,8 +1901,8 @@ static boolean network_game_server_handle_message_client_broadcast_game_search(
+ 			/* the native builds' network version and netcode (a client
+ 			refuses a host of another version, or of the lockstep netcode
+ 			older builds had: network_client_manager.c) */
+-			advertisement.reserved[HALO_PORT_ADVERTISED_VERSION_OFFSET] = (byte)(third_person_session_version(game->map.name) & 0xFF);
+-			advertisement.reserved[HALO_PORT_ADVERTISED_VERSION_OFFSET + 1] = (byte)(third_person_session_version(game->map.name) >> 8);
++			advertisement.reserved[HALO_PORT_ADVERTISED_VERSION_OFFSET] = (byte)(mutator_session_version(game->map.name) & 0xFF);
++			advertisement.reserved[HALO_PORT_ADVERTISED_VERSION_OFFSET + 1] = (byte)(mutator_session_version(game->map.name) >> 8);
+ 			/* port: both session profiles use upstream distributed discovery flags. */
+ 			advertisement.reserved[HALO_PORT_ADVERTISED_FLAGS_OFFSET] =
+ 				HALO_PORT_ADVERTISED_DISTRIBUTED_FLAG;
+@@ -2129,11 +2151,14 @@ static boolean network_game_server_handle_message_client_join_game_request(
+ 						struct network_machine *client_machine;
+ 						long machine_index = NONE;
+ 
+-						/* port: setup opens the socket before the host's loopback client
+-						has its index. Only remote admission fixes the camera contract. */
++						/* Setup opens the socket before the loopback client has
++						its index. Remote admission freezes both agreements. */
+ 						if (source_address.address.long_words[0] != IPV4_LOOPBACK_ADDRESS ||
+ 							network_game_server_get_game(server)->machine_count > 1)
++						{
++							mutator_session_lock();
+ 							third_person_session_lock();
++						}
+ 
+ 						client_machine = network_game_server_get_client_machine(
+ 							server,
+diff --git a/source/objects/object_types.c b/source/objects/object_types.c
+index 53da7469a..8523f1ca6 100644
+--- a/source/objects/object_types.c
++++ b/source/objects/object_types.c
+@@ -145,6 +145,8 @@ symbols in this file:
+ #include "units/units.h"
+ #include "units/vehicles.h"
+ #include "game/game_engine.h" /* port: game_engine_vehicle_placement_begin's type, which WebAssembly calls it by */
++#include "addons.h" /* port: port/linux/game/addons.c */
++#include "object_pose.h" /* port: port/linux/game/object_pose.c */
+ 
+ /* ---------- constants */
+ 
+@@ -915,6 +917,9 @@ void object_type_preprocess_node_orientations(
+ 			current_definition->datum_preprocess_node_orientations(object_index, node_orientations);
+ 		}
+ 	}
++	/* port: and posed, by a mutator's poses, before the node matrices the
++	object is drawn and hit with are made */
++	object_pose_node_orientations(object_index, node_orientations);
+ 
+ 	return;
+ }
+@@ -1179,6 +1184,9 @@ void object_types_place_objects(
+ 						if ((scenario_object->name_index==NONE ||
+ 							object_index_from_name_index(scenario_object->name_index)==NONE) &&
+ 							!TEST_FLAG(scenario_object->placement_flags, _scenario_object_placement_not_automatic_bit) &&
++							/* port: an add-on's vehicle beside the map's is made only as
++							a game's vehicles are placed (port/linux/game/addons.c) */
++							!addons_vehicle_placement_automatic(scenario_object) &&
+ 							TEST_FLAG(scenario_object->on_bsp_flags, global_structure_bsp_index))
+ 						{
+ 							object_new_from_scenario(scenario_object, scenario_palette);
+@@ -1261,7 +1269,8 @@ void object_types_place_all(
+ 					every machine places the same), asked last as it counts those it
+ 					places */
+ 					if (object_type == _object_type_vehicle &&
+-						(!custom_edition_vehicle_placement_allowed(scenario_object) ||
++						(addons_vehicle_placement_automatic(scenario_object) ||
++						!custom_edition_vehicle_placement_allowed(scenario_object) ||
+ 						!game_engine_vehicle_placement_allowed(scenario_object, scenario_palette)))
+ 					{
+ 						continue;
+@@ -1272,6 +1281,25 @@ void object_types_place_all(
+ 			}
+ 		}
+ 
++		/* port: an add-on's vehicle with no place on this map, beside the map's,
++		now that the objects it must be clear of are made
++		(port/linux/game/addons.c) */
++		{
++			struct tag_block *palette = scenario_get_object_type_scenario_palette(scenario, _object_type_vehicle);
++			struct scenario_object_datum *placement;
++			short place = 0;
++
++			while ((placement = addons_vehicle_placement_next(scenario, &place)) != NULL)
++			{
++				if (custom_edition_vehicle_placement_allowed(placement) &&
++					game_engine_vehicle_placement_allowed(placement, palette))
++				{
++					object_new_from_scenario(placement, palette);
++					objects_garbage_collection();
++				}
++			}
++		}
++
+ 		object_types_place_objects(TRUE);
+ 	}
+ 
+diff --git a/source/objects/objects.c b/source/objects/objects.c
+index a176b1efb..1a2a7978d 100644
+--- a/source/objects/objects.c
++++ b/source/objects/objects.c
+@@ -65,6 +65,8 @@ void object_bounds_cache_update(long object_index, short type, real_point3d cons
+ /* port: port/linux/game/first_person_legs.c's */
+ void first_person_legs_reset(void);
+ #include "third_person.h" /* port: port/linux/game/third_person.c */
++/* port: port/linux/game/object_pose.c's */
++real object_pose_bounding_radius(long object_index, real bounding_radius);
+ 
+ /* ---------- constants */
+ 
+@@ -186,6 +188,8 @@ long network_objects_new_object_index(void);
+ boolean network_objects_creating_host_object(void);
+ boolean network_objects_may_delete(long object_index);
+ boolean network_objects_client_deleting(void);
++/* port/linux/game/mutator_scripts.c's: a script's model, made as its tag is */
++boolean mutator_scripts_creating_model(void);
+ /* port/linux/game/network_coop.c's: the scripts' attaching, on co-op's clients */
+ void network_coop_note_attach(long parent_index, char const *parent_marker_name, long child_index,
+ 	char const *child_marker_name);
+@@ -3161,6 +3165,9 @@ void object_compute_node_matrices(
+ 	{
+ 		object->object.bounding_sphere_radius *= object->object.scale;
+ 	}
++	/* port: grown to hold the nodes a mutator's poses moved */
++	object->object.bounding_sphere_radius = object_pose_bounding_radius(object_index,
++		object->object.bounding_sphere_radius);
+ 	/* port: (and in the packed copy collision reads: object_bounds_cache.c) */
+ 	object_bounds_cache_update(object_index, object->object.type, &object->object.bounding_sphere_center, object->object.bounding_sphere_radius);
+ 
+@@ -3662,6 +3669,8 @@ long object_new(
+ 	if (game_engine_running() && definition_index!=NONE
+ 		/* (the host's object, which the host made as the game type has it) */
+ 		&& !network_objects_creating_host_object()
++		/* port: (a script's model, which only shows what its script does) */
++		&& !mutator_scripts_creating_model()
+ 		)
+ 	{
+ 		definition_index = game_engine_remap_object_definition(definition_index);
+diff --git a/source/objects/objects.h b/source/objects/objects.h
+index 1f09c4fc8..6a44f6579 100644
+--- a/source/objects/objects.h
++++ b/source/objects/objects.h
+@@ -538,6 +538,9 @@ __inline void object_get_bounding_sphere(
+ 	return;
+ }
+ 
++/* port: port/linux/game/object_pose.c's */
++real object_pose_render_radius(long object_index, real render_radius);
++
+ __inline void object_get_render_bounding_sphere(
+ 	long object_index,
+ 	real_point3d *center,
+@@ -556,6 +559,8 @@ __inline void object_get_render_bounding_sphere(
+ 	{
+ 		*radius *= object->object.scale;
+ 	}
++	/* port: and to hold the nodes a mutator's poses moved */
++	*radius = object_pose_render_radius(object_index, *radius);
+ 
+ 	return;
+ }
+diff --git a/source/render/render.c b/source/render/render.c
+index 68ec2e153..e33166b12 100644
+--- a/source/render/render.c
++++ b/source/render/render.c
+@@ -90,6 +90,7 @@ symbols in this file:
+ /* port: static transparent part links for the newly loaded model tags. */
+ #include "models/models.h"
+ #include "structure_culling.h" /* port: port/linux/game/structure_culling.c */
++#include "mutator_scripts.h" /* port: port/linux/game/mutator_scripts.c */
+ 
+ /* ---------- constants */
+ 
+@@ -333,6 +334,10 @@ static void render_window(
+ 	parameters.window_index = render.window_index;
+ 	parameters.fog = render.fog;
+ 
++	/* port: a mutator's script's models posed from this camera
++	(port/linux/game/mutator_scripts.c) */
++	mutator_scripts_render_begin(local_player_index, &render.camera.position, &render.camera.forward,
++		&render.camera.up);
+ 	structure_visibility_compute();
+ 	player_effect_get_screen_flash(local_player_index, &parameters.screen_flash);
+ 	rasterizer_window_begin(&parameters);
+@@ -448,6 +453,9 @@ static void render_window(
+ 	bink_playback_render();
+ 	render_camera_debug_frustum(&render.camera, &render.frustum);
+ 	render_debug();
++	/* port: the lines of a mutator's script (port/linux/game/mutator_scripts.c) */
++	mutator_scripts_render(render.local_player_index, &render.camera.position, &render.camera.forward,
++		&render.camera.up);
+ 	editor_render();
+ 	rasterizer_debug_draw();
+ 	rasterizer_window_end();
+diff --git a/source/saved games/game_state.c b/source/saved games/game_state.c
+index aa20d0852..99efbcbd5 100644
+--- a/source/saved games/game_state.c	
++++ b/source/saved games/game_state.c	
+@@ -102,6 +102,7 @@ symbols in this file:
+ #include "console.h"
+ #include "game_state.h"
+ #include "coop_vehicles.h" /* port: preserve replacement-vehicle homes across reverts */
++#include "mutator_scripts.h" /* port: port/linux/game/mutator_scripts.c */
+ #include "network_coop.h" /* port: checkpoint roster restoration and host team-wipe policy */
+ #include "game.h"
+ #include "tag_files.h"
+@@ -202,6 +203,8 @@ static game_state_before_save_proc before_save_procs[] =
+ 	dummy,
+ 	/* port: the host's vehicle home table follows the saved object handles. */
+ 	coop_vehicles_before_save,
++	/* port: a mutator's script's models, which are not saved */
++	mutator_scripts_before_save,
+ };
+ 
+ static game_state_before_load_proc before_load_procs[] =
+@@ -245,6 +248,8 @@ static game_state_after_load_proc after_load_procs[] =
+ 	scripted_hud_messages_clear,
+ 	/* port: restore matching homes or forget an unrelated disk/core load. */
+ 	coop_vehicles_after_load,
++	/* port: (none of the objects loaded is a script's model) */
++	mutator_scripts_after_load,
+ 	/* port: (vehicle_riding.c: also for a revert in the same structure) */
+ 	bipeds_riding_latch,
+ 	/* port: a cinematic's skip goes back to the checkpoint gone back to */
+diff --git a/source/saved games/playlist_profile.c b/source/saved games/playlist_profile.c
+index 9c965d4b4..d7bd1d2ff 100644
+--- a/source/saved games/playlist_profile.c	
++++ b/source/saved games/playlist_profile.c	
+@@ -974,10 +974,11 @@ static boolean playlist_profile_options_from_block(
+ 	options->loadout = (byte)PIN(options->loadout, 0, NUMBER_OF_LOADOUTS - 1);
+ 	options->no_map_weapons = options->no_map_weapons != FALSE;
+ 	/* (the gravity rifle, a cut weapon, and the flamethrower, once loadout
+-	weapons: rocket launchers, as the game makes them) */
+-	if (options->primary_weapon >= NUMBER_OF_LOADOUT_WEAPONS)
++	weapons: rocket launchers, as the game makes them; port: an add-on's
++	weapon kept) */
++	if (options->primary_weapon >= NUMBER_OF_LOADOUT_WEAPONS && !LOADOUT_WEAPON_ADDON(options->primary_weapon))
+ 		options->primary_weapon = _loadout_weapon_rocket_launcher;
+-	if (options->secondary_weapon >= NUMBER_OF_LOADOUT_WEAPONS)
++	if (options->secondary_weapon >= NUMBER_OF_LOADOUT_WEAPONS && !LOADOUT_WEAPON_ADDON(options->secondary_weapon))
+ 		options->secondary_weapon = _loadout_weapon_rocket_launcher;
+ 	return TRUE;
+ }
+diff --git a/source/units/units.c b/source/units/units.c
+index 154e5697c..05477b9eb 100644
+--- a/source/units/units.c
++++ b/source/units/units.c
+@@ -698,6 +698,7 @@ symbols in this file:
+ #include "network_coop.h" /* port: port/linux/game/network_coop.c */
+ #include "coop_scripts.h" /* port: port/linux/game/coop_scripts.c */
+ #include "coop_enemies.h" /* port: port/linux/game/coop_enemies.c */
++#include "object_death.h" /* port: port/linux/game/object_death.c */
+ #include "mcc_grenades.h" /* port: port/linux/game/mcc_grenades.h */
+ 
+ /* port: the control and animation impulses the host's actors give their
+@@ -2915,6 +2916,9 @@ void unit_died(
+ 		}
+ 
+ 		unit->unit.time_of_death = game_time_get();
++		/* port: and as a mutator's [death] has it, an effect and the body
++		gone from view (port/linux/game/object_death.c) */
++		object_death(unit_index);
+ 	}
+ 
+ 	unit->unit.flags &= ~(

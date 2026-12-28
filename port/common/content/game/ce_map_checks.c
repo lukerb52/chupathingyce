@@ -1089,6 +1089,19 @@ void ce_loaded_tags_add(
 	}
 }
 
+long ce_loaded_tags_placed(
+	void)
+{
+	return ce_loaded_tags.placed_count;
+}
+
+void ce_loaded_tags_placed_keep(
+	long count)
+{
+	if (count >= 0 && count < ce_loaded_tags.placed_count)
+		ce_loaded_tags.placed_count = count;
+}
+
 void *ce_loaded_pointer(
 	unsigned long address,
 	unsigned long size)

@@ -1112,6 +1112,33 @@ their own:
   that says the bit in its game once the set has gone to it whole (and 250
   ms more, for the datagrams on their way), for at most 10 seconds from its
   first player's join.
+- **Add-ons (proposal, built in Chupathingy, not released).** A set whose
+  mutators add vehicles or weapons ([mutators.md](https://github.com/ChupathingyCE/chupathingyce/blob/main/docs/mutators.md), Add-ons)
+  starts with them, before its edits. Nothing of an add-on's file is sent:
+  a client plays the add-ons from its own mutators folders, by the file's
+  name, size and SHA-256. The add-ons' part, little-endian:
+  - 8 bytes: `FF 00 00 00 41 44 44 4E` (an edit of no kind, so a build
+    before add-ons refuses the set as one whose edits it can't play, and
+    leaves the game);
+  - the edits' size (2), the add-ons (1, at most 8; 255: a set no build
+    plays, the host's add-ons too many to say), the places (1, at most 64);
+  - each add-on: its kind (1: 1 a vehicle, 2 a weapon), its kind in the
+    custom loadout's choices (1: its kind, or -1 if it isn't offered), its
+    place among the weapons the loadout offers (1, 0 to 7, or -1), its file's
+    name and its mutator's name (each a length (1, under 64) and its
+    bytes), its file's size (4) and SHA-256 (32);
+  - each place: whether it is a weapon's (1), the map and the tag (each a
+    length (1) and its bytes), the position (3 floats) and facing (a float,
+    degrees, -360 to 360);
+  - then the edits, exactly as many bytes as said.
+
+  While a game plays, the add-ons are those its map was given (one the
+  host's own map refused is left out); between games, those the next will
+  play. A client's map is given the host's add-ons as it loads, after the
+  map's own tags and before the menus', so that every machine numbers their
+  tags alike. As its game begins a client checks that its map was given
+  each one, the same file: if not, it leaves, with "The host plays an
+  add-on you don't have: Falcon".
 
 ## Reports
 

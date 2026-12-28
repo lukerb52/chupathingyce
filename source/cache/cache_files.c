@@ -983,6 +983,15 @@ void scenario_tags_unload(
 
 		menu_tags_unloaded();
 	}
+#ifdef HALO_PORT_MUTATORS
+	/* port: and the mutators' add-ons', the map's own table back
+	(port/common/content/game/addons.c) */
+	{
+		extern void addons_tags_unloaded(void);
+
+		addons_tags_unloaded();
+	}
+#endif
 	cache_file_close();
 	if (mcc_cache_tags_loaded())
 	{
@@ -2919,6 +2928,16 @@ long scenario_tags_load(
 
 				forge_ai_tags_loaded(scenario_name);
 				shadowrun_content_tags_loaded(scenario_name);
+			}
+#endif
+#ifdef HALO_PORT_MUTATORS
+			/* port: the mutators' add-ons' tags, after the map's and before
+			the menus', so that every machine numbers them alike
+			(port/common/content/game/addons.c) */
+			{
+				extern void addons_tags_loaded(char const *map_name, long scenario_index);
+
+				addons_tags_loaded(cache_file_globals.header.name, cache_file_globals.tag_header->scenario_tag_index);
 			}
 #endif
 			/* port: the menus' tags, added to the map's (port/linux/game/menu_tags.c) */

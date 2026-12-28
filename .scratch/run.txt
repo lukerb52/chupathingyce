@@ -1,0 +1,14 @@
+map: 79 tags
+Custom Edition maps: 1 gbxmodels made models (16 parts)
+add-ons: falcon.cevehicle: 134 tags added after the map's (from 79), 56 of the map's named
+Custom Edition maps: 2 gbxmodels made models (10 parts)
+Custom Edition maps: 1 multipurpose bitmaps also drawn as base or detail maps keep their channels there (1 drawn as multipurpose maps from a copy)
+Custom Edition maps: 2 model shaders flagged with the Xbox's multipurpose order (0 of their bitmaps also drawn in Halo PC's keep the Xbox's)
+add-ons: dmr.ceweapon: 73 tags added after the map's (from 213), 38 of the map's named
+add-ons: 'vehicles\falcon\falcon' placed on bloodgulch at (35.750, -98.335, 1.000), facing -48.6 degrees
+add-ons: 'bourrin\weapons\dmr\dmr' spawned on bloodgulch at (0.000, 0.000, 2.000), facing 0.0 degrees
+after: 286 tags (26 vertex buffers registered)
+models 3, own bitmaps 57 (11 read)
+scenario: 1 vehicles, 1 in the palette, 1 netgame equipment
+loadout weapon 0: e81600d5
+unloaded: 79 tags

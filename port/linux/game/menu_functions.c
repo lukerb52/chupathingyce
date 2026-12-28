@@ -106,6 +106,8 @@ their handlers open opens.
 /* (GAME SETUP's MUTATORS) */
 #include "../src/port_mutators.h"
 #endif
+/* (the custom loadout's add-on weapons) */
+#include "addons.h"
 #if defined(HALO_GAME_BROWSER) && !defined(HALO_CONSOLE_NO_DELTA_PROFILE)
 #include "halo_profile_screen.h"
 #endif
@@ -5806,6 +5808,20 @@ static boolean host_edit_value_text(short field, wchar_t *text)
 		ustrncpy(text, value ? L"ON" : L"OFF", ROW_TEXT_LENGTH - 1);
 		break;
 	case SERVER_FIELD_CHOICE:
+		/* (a mutator's add-on weapon, by its mutator's name:
+		port/common/content/game/addons.c) */
+		if ((field == SERVER_GAMETYPE_PRIMARY_WEAPON || field == SERVER_GAMETYPE_SECONDARY_WEAPON) &&
+			value >= _loadout_weapon_addon_first)
+		{
+			char const *name = addons_loadout_weapon_name((short)(value - _loadout_weapon_addon_first));
+
+			for (; *name && length < ROW_TEXT_LENGTH - 1; name++)
+				text[length++] = (wchar_t)(*name >= 'a' && *name <= 'z' ? *name - 'a' + 'A' : (unsigned char)*name);
+			text[length] = 0;
+			if (!length)
+				ustrncpy(text, L"NONE", ROW_TEXT_LENGTH - 1);
+			break;
+		}
 		for (index = 0; index < description->choice_count; index++)
 		{
 			char const *name = description->choices[index].name;
@@ -5907,6 +5923,26 @@ static long host_edit_step(short field, long value, short direction)
 	case SERVER_FIELD_BOOLEAN:
 		return !value;
 	case SERVER_FIELD_CHOICE:
+		/* (the loadout's weapons: the built-in ones, then the mutators'
+		add-on weapons, port/common/content/game/addons.c) */
+		if (field == SERVER_GAMETYPE_PRIMARY_WEAPON || field == SERVER_GAMETYPE_SECONDARY_WEAPON)
+		{
+			short addons = MIN(addons_loadout_weapon_count(), (short)MAXIMUM_LOADOUT_ADDON_WEAPONS);
+			short count = (short)(description->choice_count + addons);
+
+			if (value >= _loadout_weapon_addon_first && value < _loadout_weapon_addon_first + addons)
+				index = (short)(description->choice_count + value - _loadout_weapon_addon_first);
+			else
+			{
+				for (index = 0; index < description->choice_count && description->choices[index].value != value; index++)
+					;
+				if (index >= description->choice_count)
+					index = 0;
+			}
+			index = host_step(index, count, direction);
+			return index < description->choice_count ? description->choices[index].value :
+				_loadout_weapon_addon_first + index - description->choice_count;
+		}
 		for (index = 0; index < description->choice_count && description->choices[index].value != value; index++)
 			;
 		index = index >= description->choice_count ? 0 : host_step(index, (short)description->choice_count, direction);

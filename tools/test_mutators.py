@@ -49,8 +49,9 @@ FORMATS = {
 PLAYED_FORMAT = 6
 
 # the keys that mark a feature this build reads but does not play: a mutator
-# with one is refused by that key rather than by its format number
-UNPLAYED_KEYS = ("addon", "addon_weapon_menu", "place", "script", "death", "explosion")
+# with one is refused by that key rather than by its format number. An
+# add-on (addon, addon_weapon_menu, [[place]]) is played
+UNPLAYED_KEYS = ("script", "death", "explosion")
 
 # the top-level keys and tables a mutator.toml may have. addon and
 # addon_weapon_menu mark an add-on (an add-on's weapon names no placement, so
@@ -115,6 +116,74 @@ def test_tag_memory(tmp_path):
     assert result.returncode == 0 and "ok" in result.stdout, result.stdout + result.stderr
 
 
+HOST_SOURCE = ROOT / "port/common/content/host/port_mutators.c"
+HOST_TEST = ROOT / "port/linux/tests/port_mutators_test.c"
+SHA256_SOURCE = ROOT / "port/common/content/game/content_sha256.c"
+
+# what port_mutators.c is given of the game's platform layer: the game's
+# platform.h needs the XDK's prefix, and the test stands in for the rest
+STUB_PLATFORM = """#ifndef __HALO_LINUX_PLATFORM_H
+#define __HALO_LINUX_PLATFORM_H
+void platform_log(const char *format, ...) __attribute__((format(printf, 1, 2)));
+const char *platform_data_root(void);
+#endif
+"""
+STUB_SDL = """#include <stdbool.h>
+#include <stddef.h>
+bool SDL_SaveFile(const char *path, const void *bytes, size_t size);
+bool SDL_RenamePath(const char *from, const char *to);
+bool SDL_RemovePath(const char *path);
+"""
+
+
+def test_addons_and_places(tmp_path):
+    """port_mutators.c's add-ons and places, read from mutators' folders
+    (port/linux/tests/port_mutators_test.c): each one played, or refused with
+    the line the Mods menu shows.
+
+    port_mutators.c is copied beside a platform.h and an SDL.h that declare
+    only what it uses, as its own path to them (../../../linux/src) has them.
+    MUTATORS_TEST_SANITIZERS names the sanitizers (address,undefined; where
+    AddressSanitizer cannot start, undefined)"""
+    cc = compiler()
+    if not cc:
+        pytest.skip("no C compiler")
+    tree = tmp_path / "tree"
+    host = tree / "port/common/content/host"
+    src = tree / "port/linux/src"
+    game = tree / "port/linux/game"
+    for folder in (host, src, game, tree / "SDL3"):
+        folder.mkdir(parents=True)
+    shutil.copy(HOST_SOURCE, host)
+    for name in ("port_config.h", "mutator_files.h", "port_mutators.h", "posix.h"):
+        shutil.copy(ROOT / "port/linux/src" / name, src)
+    shutil.copy(ROOT / "port/linux/game/content_sha256.h", game)
+    (src / "platform.h").write_text(STUB_PLATFORM)
+    (tree / "SDL3/SDL.h").write_text(STUB_SDL)
+    binary = tmp_path / "port_mutators_test"
+    flags = ["-std=gnu11", "-D_GNU_SOURCE", "-Wall", "-Wextra", "-Werror", "-Wno-unused-parameter", "-O1", "-g",
+             "-DHALO_PORT_MUTATORS", "-I", str(tree), "-I", str(src), "-I", str(ROOT / "port/third_party/tomlc17")]
+    sources = [str(HOST_TEST), str(host / "port_mutators.c"), str(ROOT / "port/linux/src/posix_files.c"),
+               str(SHA256_SOURCE)]
+    sanitizers = os.environ.get("MUTATORS_TEST_SANITIZERS", "address,undefined")
+    # (tomlc17's own warnings are not this test's)
+    toml = tmp_path / "tomlc17.o"
+    build = subprocess.run([cc, "-std=gnu11", "-O1", "-g", "-w", f"-fsanitize={sanitizers}", "-c",
+                            str(ROOT / "port/third_party/tomlc17/tomlc17.c"), "-o", str(toml)],
+                           capture_output=True, text=True)
+    if build.returncode == 0:
+        command = [cc, *flags, f"-fsanitize={sanitizers}", "-fno-sanitize-recover=all", *sources, str(toml),
+                   "-lm", "-ldl", "-lpthread", "-o", str(binary)]
+        build = subprocess.run(command, capture_output=True, text=True)
+    if build.returncode != 0:
+        # (a toolchain without the sanitizers: the checks still hold)
+        build = subprocess.run([cc, *flags, *sources, str(ROOT / "port/third_party/tomlc17/tomlc17.c"), "-w",
+                                "-lm", "-ldl", "-lpthread", "-o", str(binary)], capture_output=True, text=True)
+    assert build.returncode == 0, build.stdout + build.stderr
+    result = subprocess.run([str(binary), str(tmp_path / "data")], capture_output=True, text=True, timeout=120)
+    assert result.returncode == 0 and "ok" in result.stdout, result.stdout + result.stderr
+
+
 def mutator_folders(repo):
     if not repo.is_dir():
         return []
@@ -143,7 +212,7 @@ def test_real_mutators_are_read():
         if fmt <= PLAYED_FORMAT:
             unplayed = [key for key in UNPLAYED_KEYS if key in mutator]
             if not unplayed:
-                assert "tags" in mutator or "pose" in mutator, \
+                assert "tags" in mutator or "pose" in mutator or "addon" in mutator, \
                     f"{name}: format {fmt} changes nothing this build plays"
 
 
@@ -169,9 +238,9 @@ def test_phase_one_corpus():
             by_feature.append(folder.name)
         else:
             played.append(folder.name)
-    assert played == ["accurized_ma5b", "big_head", "revolved_plasma_rifle"], played
+    assert played == ["accurized_ma5b", "big_head", "dmr", "falcon", "revolved_plasma_rifle"], played
     assert by_format == [], by_format
-    assert by_feature == ["dmr", "falcon", "grappling_hook", "third_person"], by_feature
+    assert by_feature == ["grappling_hook", "third_person"], by_feature
 
 
 TAGS_SOURCE = ROOT / "port/common/content/game/mutator_tags.c"

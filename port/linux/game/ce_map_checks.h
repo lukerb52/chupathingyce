@@ -152,6 +152,11 @@ void ce_loaded_tags_end(unsigned long end);
 once they unload), which ce_loaded_bsp_pointer reads from */
 void ce_loaded_bsps_low(unsigned long bsp_low);
 void ce_loaded_tags_add(unsigned long address, unsigned long size);
+/* how many blocks the conversions placed, and those after the first count
+taken back (an add-on's tags, read through while its models convert:
+port/common/content/game/addons.c) */
+long ce_loaded_tags_placed(void);
+void ce_loaded_tags_placed_keep(long count);
 
 /* a loaded map's tag instance's name, for messages ("<unnamed>" if it is
 not one in its tag cache) */

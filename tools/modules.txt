@@ -40,6 +40,7 @@ port/android/native64/android64_vulkan.c                            platform/and
 port/android/vulkan/glslang/empty.cpp                               platform/android  android-glslang
 
 # port/common/content/game
+port/common/content/game/addons.c                                   content           port-game
 port/common/content/game/ce_bsp.c                                   content           port-game
 port/common/content/game/ce_functions.c                             content           port-game
 port/common/content/game/ce_gearbox_maps.c                          content           port-game

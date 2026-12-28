@@ -96,9 +96,10 @@ placements; 4: a weapon's; 5: a native HS script; 6: poses; 7: decals, "all"
 elements, options and [death]).
 
 6 now that poses are played. The formats under it that this build does not
-play in full — an add-on's (3 and 4) and a script's (5) — are refused by
-their own keys instead, with a line naming what is missing, which says more
-than the format number would.
+play in full — a script's (5) — are refused by their own keys instead, with
+a line naming what is missing, which says more than the format number would.
+An add-on's (3 and 4) is read and checked (addon_read, places_read), and
+played by the add-on loader (port_mutators_addon_count and those after it).
 
 7 now that options, decals, every tag of a group (tag = '*', and a where),
 and "all" elements are played. Its deaths and explosions are refused by their
@@ -133,6 +134,24 @@ and the most of its tag edits' numbers they scale */
 #define OPTION_ID_LENGTH 32
 #define OPTION_NAME_LENGTH 32
 #define MAXIMUM_SCALED_EDITS_PER_MUTATOR 128
+/* the most places one mutator has ([[place]]), and the largest add-on's
+file read (GulchCE's) */
+#define MAXIMUM_PLACES_PER_MUTATOR 16
+#define MAXIMUM_ADDON_FILE_SIZE (64UL * 1024 * 1024)
+/* the furthest from the world's middle a place may be, in world units */
+#define MAXIMUM_PLACE_DISTANCE 100000.
+
+/* an add-on's kind, by its file's name (GulchCE's addon_file.h) */
+enum
+{
+	_port_mutator_addon_none,
+	_port_mutator_addon_vehicle,
+	_port_mutator_addon_weapon,
+};
+
+/* (game.c's: a client plays its host's) */
+short game_connection(void);
+enum { GAME_CONNECTION_NETWORK_CLIENT = 1 };
 
 /* a tag edit's kind (mutators.h's) */
 enum
@@ -203,6 +222,19 @@ struct port_mutator
 	struct port_mutator_option options[MAXIMUM_OPTIONS_PER_MUTATOR];
 	long scaled_edit_count;
 	struct port_mutator_scaled_edit scaled_edits[MAXIMUM_SCALED_EDITS_PER_MUTATOR];
+	/* its add-on's file (GulchCE's docs/addons.md), beside its mutator.toml,
+	else empty; its kind, whether its weapon is kept out of the custom
+	loadout's choices (addon_weapon_menu = false), and where its vehicles and
+	weapons are placed */
+	char addon_path[MAXIMUM_PATH_LENGTH];
+	int addon_kind;
+	int addon_weapon_menu_hidden;
+	long place_count;
+	struct port_mutator_place places[MAXIMUM_PLACES_PER_MUTATOR];
+	/* its add-on's file's SHA-256, made once (the size it was made of), which
+	a network game names it by */
+	unsigned char addon_digest[CONTENT_SHA256_SIZE];
+	unsigned long addon_digest_size;
 	/* its mutator.toml's SHA-256, made once */
 	unsigned char toml_digest[CONTENT_SHA256_SIZE];
 	int toml_digest_made;
@@ -945,6 +977,160 @@ static void poses_read(struct port_mutator *mutator, toml_datum_t poses, const c
 	}
 }
 
+/* whether a name ends with a suffix, in any case */
+static int name_ends(const char *name, const char *suffix)
+{
+	size_t length = strlen(name);
+
+	return length > strlen(suffix) && !names_compare(name + length - strlen(suffix), suffix);
+}
+
+/* addon: its add-on's file, a name alone beside its mutator.toml at path,
+whose name says its kind (the add-on loader checks the file's own when it
+adds it) */
+static void addon_read(struct port_mutator *mutator, toml_datum_t addon, const char *path)
+{
+	struct posix_file_information information;
+	const char *name = addon.type == TOML_STRING ? addon.u.s : "";
+	size_t folder_length;
+
+	if (!name[0] || name[0] == '.' || strchr(name, '/') || strchr(name, '\\'))
+	{
+		refuse(mutator, path, "its addon is not a file's name beside its mutator.toml");
+		return;
+	}
+	if (name_ends(name, ".cevehicle"))
+		mutator->addon_kind = _port_mutator_addon_vehicle;
+	else if (name_ends(name, ".ceweapon"))
+		mutator->addon_kind = _port_mutator_addon_weapon;
+	else
+	{
+		refuse(mutator, path, "its addon is not a .cevehicle or a .ceweapon");
+		return;
+	}
+	/* (path is the mutator.toml's, so its folder is what is before that) */
+	folder_length = strlen(path) >= strlen("mutator.toml") ? strlen(path) - strlen("mutator.toml") : 0;
+	if (folder_length + strlen(name) >= sizeof(mutator->addon_path))
+	{
+		refuse(mutator, path, "its addon's path is longer than a path may be");
+		return;
+	}
+	snprintf(mutator->addon_path, sizeof(mutator->addon_path), "%.*s%s", (int)folder_length, path, name);
+	if (posix_stat(mutator->addon_path, &information) != 0 || (information.flags & _posix_file_is_directory))
+		refuse(mutator, path, "its addon's file is not there");
+	else if (information.size_high || information.size_low > MAXIMUM_ADDON_FILE_SIZE)
+		refuse(mutator, path, "its addon's file is larger than 64 MB");
+}
+
+/* a place's number: a number, its least and most */
+static int place_number_read(toml_datum_t value, double minimum, double maximum, double *number)
+{
+	if (value.type == TOML_INT64)
+		*number = (double)value.u.int64;
+	else if (value.type == TOML_FP64)
+		*number = value.u.fp64;
+	else
+		return 0;
+	/* (not a number and the infinities fail both) */
+	return *number >= minimum && *number <= maximum;
+}
+
+/* [[place]]: where its add-on's vehicles are placed and its weapons spawn,
+on which maps */
+static void places_read(struct port_mutator *mutator, toml_datum_t places, const char *path)
+{
+	static const char *const keys[] = { "map", "vehicle", "weapon", "position", "facing" };
+	long index;
+
+	if (places.type != TOML_ARRAY)
+	{
+		refuse(mutator, path, "its places are not a list of tables ([[place]])");
+		return;
+	}
+	for (index = 0; index < places.u.arr.size; index++)
+	{
+		toml_datum_t place = places.u.arr.elem[index];
+		toml_datum_t map, vehicle, weapon, tag, position, facing;
+		struct port_mutator_place *read;
+		double number;
+		long key;
+		int field;
+
+		if (place.type != TOML_TABLE)
+		{
+			refuse(mutator, path, "a place of its is not a table");
+			return;
+		}
+		if (mutator->place_count == MAXIMUM_PLACES_PER_MUTATOR)
+		{
+			refuse(mutator, path, "it places more vehicles and weapons than a mutator may");
+			return;
+		}
+		for (key = 0; key < place.u.tab.size; key++)
+		{
+			size_t known;
+
+			for (known = 0; known < sizeof(keys) / sizeof(keys[0]); known++)
+				if (!strcmp(place.u.tab.key[key], keys[known]))
+					break;
+			if (known == sizeof(keys) / sizeof(keys[0]))
+			{
+				refuse(mutator, path, "a place of its has a key this build does not know");
+				return;
+			}
+		}
+		map = toml_get(place, "map");
+		vehicle = toml_get(place, "vehicle");
+		weapon = toml_get(place, "weapon");
+		if (vehicle.type != TOML_UNKNOWN && weapon.type != TOML_UNKNOWN)
+		{
+			refuse(mutator, path, "a place of its names both a vehicle and a weapon");
+			return;
+		}
+		tag = weapon.type != TOML_UNKNOWN ? weapon : vehicle;
+		if (map.type != TOML_STRING || !map.u.s[0] || tag.type != TOML_STRING || !tag.u.s[0])
+		{
+			refuse(mutator, path, "a place of its does not name its map and a vehicle or a weapon");
+			return;
+		}
+		read = &mutator->places[mutator->place_count];
+		memset(read, 0, sizeof(*read));
+		if (strlen(map.u.s) >= sizeof(read->map) || strlen(tag.u.s) >= sizeof(read->tag))
+		{
+			refuse(mutator, path, "a place of its is named by more than a place may hold");
+			return;
+		}
+		position = toml_get(place, "position");
+		if (position.type != TOML_ARRAY || position.u.arr.size != 3)
+		{
+			refuse(mutator, path, "a place of its has a position that is not three numbers");
+			return;
+		}
+		for (field = 0; field < 3; field++)
+		{
+			if (!place_number_read(position.u.arr.elem[field], -MAXIMUM_PLACE_DISTANCE, MAXIMUM_PLACE_DISTANCE,
+				&number))
+			{
+				refuse(mutator, path, "a place of its has a position that is not three numbers a map may hold");
+				return;
+			}
+			read->position[field] = (float)number;
+		}
+		facing = toml_get(place, "facing");
+		number = 0.;
+		if (facing.type != TOML_UNKNOWN && !place_number_read(facing, -360., 360., &number))
+		{
+			refuse(mutator, path, "a place of its has a facing that is not -360 to 360 degrees");
+			return;
+		}
+		read->facing = (float)number;
+		text_copy(read->map, sizeof(read->map), map.u.s, 0);
+		text_copy(read->tag, sizeof(read->tag), tag.u.s, 0);
+		read->weapon = weapon.type != TOML_UNKNOWN;
+		mutator->place_count++;
+	}
+}
+
 /* one mutator.toml read: what it says of the mutator, and the edits it
 makes. A mutator that says nothing it changes is refused, so that an empty
 or mistyped file is not played as nothing */
@@ -1028,20 +1214,39 @@ static int mutator_parse(struct port_mutator *mutator, const char *path, char *t
 	value = toml_seek(result.toptab, "explosion");
 	if (value.type != TOML_UNKNOWN && !mutator->refusal[0])
 		explosion_read(mutator, value, path);
-	/* the add-ons, the placements and the scripts wait for their phases of
-	the port: say so plainly rather than play a mutator in part. An add-on's
-	weapon names no placement (a weapon is given, not placed), so the addon
-	key is what marks one, not place */
-	if (!mutator->refusal[0])
+	/* its add-on, and where it places its vehicles and weapons. The stock
+	mutators have none: they are mutator.toml alone, embedded */
+	value = toml_seek(result.toptab, "addon");
+	if (value.type != TOML_UNKNOWN && !mutator->refusal[0])
 	{
-		if (toml_seek(result.toptab, "addon").type != TOML_UNKNOWN ||
-			toml_seek(result.toptab, "addon_weapon_menu").type != TOML_UNKNOWN ||
-			toml_seek(result.toptab, "place").type != TOML_UNKNOWN)
-			refuse(mutator, path, "it adds an add-on, which this build does not play yet");
-		else if (toml_seek(result.toptab, "script").type != TOML_UNKNOWN)
-			refuse(mutator, path, "it runs a script, which this build does not play yet");
+		if (mutator->stock)
+			refuse(mutator, path, "a stock mutator has no add-on");
+		else
+			addon_read(mutator, value, path);
 	}
-	if (!mutator->refusal[0] && !mutator->key_count && !mutator->tag_edit_count)
+	value = toml_seek(result.toptab, "addon_weapon_menu");
+	if (value.type != TOML_UNKNOWN && !mutator->refusal[0])
+	{
+		if (value.type != TOML_BOOLEAN)
+			refuse(mutator, path, "its addon_weapon_menu is not true or false");
+		else if (mutator->addon_kind != _port_mutator_addon_weapon)
+			refuse(mutator, path, "its addon_weapon_menu is only for a .ceweapon add-on");
+		else
+			mutator->addon_weapon_menu_hidden = !value.u.boolean;
+	}
+	value = toml_seek(result.toptab, "place");
+	if (value.type != TOML_UNKNOWN && !mutator->refusal[0])
+	{
+		if (!mutator->addon_path[0])
+			refuse(mutator, path, "it places vehicles or weapons but has no add-on");
+		else
+			places_read(mutator, value, path);
+	}
+	/* the scripts wait for their phase of the port: say so plainly rather
+	than play a mutator in part */
+	if (!mutator->refusal[0] && toml_seek(result.toptab, "script").type != TOML_UNKNOWN)
+		refuse(mutator, path, "it runs a script, which this build does not play yet");
+	if (!mutator->refusal[0] && !mutator->key_count && !mutator->tag_edit_count && !mutator->addon_path[0])
 		refuse(mutator, path, "it changes nothing this build plays");
 	toml_free(result);
 	return 1;
@@ -1695,6 +1900,200 @@ void port_mutators_revert(void)
 	for (index = 0; index < port_mutators.count; index++)
 		port_mutators.mutators[index].on =
 			mutators_setting_names(config_string("game.mutators"), port_mutators.mutators[index].id);
+}
+
+/* the mutators on that can be played that have an add-on, in their order;
+the index-th, else NULL. A network client plays its host's edits, not its own
+mutators, and the host's add-ons do not come over the network yet: a client
+is given none */
+static const struct port_mutator *addon_mutator(long index)
+{
+	long mutator_index;
+
+	if (index < 0 || game_connection() == GAME_CONNECTION_NETWORK_CLIENT)
+		return NULL;
+	if (!port_mutators.scans)
+		port_mutators_scan();
+	for (mutator_index = 0; mutator_index < port_mutators.count; mutator_index++)
+	{
+		const struct port_mutator *mutator = &port_mutators.mutators[mutator_index];
+
+		if (!mutator->on || mutator->refusal[0] || !mutator->addon_path[0])
+			continue;
+		if (!index--)
+			return mutator;
+	}
+	return NULL;
+}
+
+long port_mutators_addon_count(void)
+{
+	long count = 0;
+
+	while (addon_mutator(count))
+		count++;
+	return count;
+}
+
+int port_mutators_addon_kind(long index)
+{
+	const struct port_mutator *mutator = addon_mutator(index);
+
+	return mutator ? mutator->addon_kind : _port_mutator_addon_none;
+}
+
+int port_mutators_addon_menu_kind(long index)
+{
+	const struct port_mutator *mutator = addon_mutator(index);
+
+	if (!mutator)
+		return _port_mutator_addon_none;
+	return mutator->addon_weapon_menu_hidden ? -1 : mutator->addon_kind;
+}
+
+const char *port_mutators_addon_name(long index)
+{
+	const struct port_mutator *mutator = addon_mutator(index);
+
+	return mutator ? mutator->name : NULL;
+}
+
+unsigned long port_mutators_addon_size(long index, char *name, unsigned long name_size)
+{
+	const struct port_mutator *mutator = addon_mutator(index);
+	struct posix_file_information information;
+	const char *slash;
+
+	if (name && name_size)
+		name[0] = 0;
+	if (!mutator || posix_stat(mutator->addon_path, &information) != 0 || information.size_high ||
+		information.size_low > MAXIMUM_ADDON_FILE_SIZE)
+	{
+		return 0;
+	}
+	slash = strrchr(mutator->addon_path, '/');
+	if (name && name_size)
+		text_copy(name, name_size, slash ? slash + 1 : mutator->addon_path, 0);
+	return (unsigned long)information.size_low;
+}
+
+int port_mutators_addon_read(long index, void *buffer, unsigned long size)
+{
+	const struct port_mutator *mutator = addon_mutator(index);
+	size_t read_size = 0;
+	char *bytes;
+	int read;
+
+	if (!mutator || !buffer || !(bytes = config_file_read(mutator->addon_path, &read_size)))
+		return 0;
+	/* (the size the caller was told, else the file changed since) */
+	read = read_size == size;
+	if (read)
+		memcpy(buffer, bytes, size);
+	else
+		platform_log("mutators: %s changed as it was read", mutator->addon_path);
+	free(bytes);
+	return read;
+}
+
+long port_mutators_places(struct port_mutator_place *places, long maximum)
+{
+	long count = 0;
+	long index;
+
+	/* (a client's are its host's, which do not come yet: addon_mutator) */
+	if (!places || game_connection() == GAME_CONNECTION_NETWORK_CLIENT)
+		return 0;
+	if (!port_mutators.scans)
+		port_mutators_scan();
+	for (index = 0; index < port_mutators.count; index++)
+	{
+		const struct port_mutator *mutator = &port_mutators.mutators[index];
+		long place;
+
+		if (!mutator->on || mutator->refusal[0])
+			continue;
+		for (place = 0; place < mutator->place_count && count < maximum; place++)
+			places[count++] = mutator->places[place];
+	}
+	return count;
+}
+
+/* an add-on's file's SHA-256, made once for its size: nonzero if read */
+static int addon_digest_make(struct port_mutator *mutator, unsigned long size)
+{
+	size_t read_size = 0;
+	char *bytes;
+
+	if (mutator->addon_digest_size == size && size)
+		return 1;
+	if (!(bytes = config_file_read(mutator->addon_path, &read_size)))
+		return 0;
+	if (read_size != size)
+	{
+		free(bytes);
+		return 0;
+	}
+	content_sha256(bytes, read_size, mutator->addon_digest);
+	mutator->addon_digest_size = size;
+	free(bytes);
+	return 1;
+}
+
+int port_mutators_addon_digest(long index, unsigned char digest[32])
+{
+	const struct port_mutator *found = addon_mutator(index);
+	struct port_mutator *mutator = found ? &port_mutators.mutators[found - port_mutators.mutators] : NULL;
+	unsigned long size = port_mutators_addon_size(index, NULL, 0);
+
+	if (!mutator || !size || !addon_digest_make(mutator, size))
+		return 0;
+	memcpy(digest, mutator->addon_digest, CONTENT_SHA256_SIZE);
+	return 1;
+}
+
+int port_mutators_addon_find_read(const char *file_name, unsigned long size, const unsigned char digest[32],
+	void *buffer)
+{
+	long index;
+
+	if (!file_name || !buffer || !size || size > MAXIMUM_ADDON_FILE_SIZE)
+		return 0;
+	if (!port_mutators.scans)
+		port_mutators_scan();
+	/* (any mutator's, on or not: the host's set is what this game plays) */
+	for (index = 0; index < port_mutators.count; index++)
+	{
+		struct port_mutator *mutator = &port_mutators.mutators[index];
+		struct posix_file_information information;
+		const char *slash = strrchr(mutator->addon_path, '/');
+		size_t read_size = 0;
+		char *bytes;
+
+		if (!mutator->addon_path[0] || strcasecmp(slash ? slash + 1 : mutator->addon_path, file_name) ||
+			posix_stat(mutator->addon_path, &information) != 0 || information.size_high ||
+			information.size_low != size || !addon_digest_make(mutator, size) ||
+			memcmp(mutator->addon_digest, digest, CONTENT_SHA256_SIZE))
+		{
+			continue;
+		}
+		if (!(bytes = config_file_read(mutator->addon_path, &read_size)))
+			continue;
+		if (read_size == size)
+		{
+			unsigned char check[CONTENT_SHA256_SIZE];
+
+			content_sha256(bytes, read_size, check);
+			if (!memcmp(check, digest, CONTENT_SHA256_SIZE))
+			{
+				memcpy(buffer, bytes, size);
+				free(bytes);
+				return 1;
+			}
+		}
+		free(bytes);
+	}
+	return 0;
 }
 
 #endif

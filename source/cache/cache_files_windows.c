@@ -1626,6 +1626,19 @@ short cache_file_read(
 		}
 	}
 #endif
+#ifdef HALO_PORT_MUTATORS
+	/* port: a mutator's add-on's pixels and samples, from its file
+	(port/common/content/game/addons.c), served at once as an MCC map's are */
+	{
+		extern boolean addons_read(long tag_index, long offset, long size, void *buffer);
+
+		if (addons_read(tag_index, offset, size, buffer))
+		{
+			*completion_flag_reference = TRUE;
+			return 0;
+		}
+	}
+#endif
 #ifdef HALO_HALO2
 	/* port: a Halo 2 mode level's bitmap left in the player's textures.dat,
 	or made full size on demand: served at once, as an MCC map's reads are

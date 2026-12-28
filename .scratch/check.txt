@@ -1,0 +1,19 @@
+== ../clmb-mutator-repo/falcon/falcon.cevehicle (Halo PC layout)
+the map '../clmb-mutator-repo/falcon/falcon.cevehicle' is corrected: tag 'vehicles\le_falcon\shaders\glass' (sgla): shader_transparent_glass_check is a shader of type 8 in a group of type 9: 9
+../clmb-mutator-repo/falcon/falcon.cevehicle: Halo PC ok, 1 corrections
+== ../clmb-mutator-repo/falcon/falcon.cevehicle (Xbox layout)
+the map '../clmb-mutator-repo/falcon/falcon.cevehicle' is corrected: tag 'vehicles\falcon\falcon' (vehi): model names 00000001, not a tag of mode: none
+../clmb-mutator-repo/falcon/falcon.cevehicle: Xbox ok, 1 corrections
+== ../clmb-mutator-repo/dmr/dmr.ceweapon (Halo PC layout)
+../clmb-mutator-repo/dmr/dmr.ceweapon: Halo PC ok, 0 corrections
+== ../clmb-mutator-repo/dmr/dmr.ceweapon (Xbox layout)
+the map '../clmb-mutator-repo/dmr/dmr.ceweapon' is corrected: tag 'bourrin\weapons\dmr\dmr' (weap): model names 00000003, not a tag of mode: none
+the map '../clmb-mutator-repo/dmr/dmr.ceweapon' is corrected: tag 'bourrin\weapons\dmr\dmr' (weap): interface_definition.first_person_model names 0000000f, not a tag of mode: none
+../clmb-mutator-repo/dmr/dmr.ceweapon: Xbox ok, 2 corrections
+== ../clmb-mutator-repo/grappling_hook/grappling_hook.ceweapon (Halo PC layout)
+../clmb-mutator-repo/grappling_hook/grappling_hook.ceweapon: Halo PC ok, 0 corrections
+== ../clmb-mutator-repo/grappling_hook/grappling_hook.ceweapon (Xbox layout)
+the map '../clmb-mutator-repo/grappling_hook/grappling_hook.ceweapon' is corrected: tag 'altis\weapons\grappling_hook\weapon\grappling_hook' (weap): interface_definition.first_person_model names 00000004, not a tag of mode: none
+the map '../clmb-mutator-repo/grappling_hook/grappling_hook.ceweapon' is corrected: tag 'altis\weapons\grappling_hook\grappling_hook' (weap): model names 00000007, not a tag of mode: none
+the map '../clmb-mutator-repo/grappling_hook/grappling_hook.ceweapon' is corrected: tag 'altis\weapons\grappling_hook\hook' (proj): model names 0000000b, not a tag of mode: none
+../clmb-mutator-repo/grappling_hook/grappling_hook.ceweapon: Xbox ok, 3 corrections

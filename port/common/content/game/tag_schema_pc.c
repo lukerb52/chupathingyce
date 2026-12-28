@@ -180,4 +180,21 @@ struct tag_schema_layout const tag_schema_pc_layout =
 		FLAG(_tag_schema_layout_pc_shader_types_bit)
 };
 
+/* an add-on's tags (a .cevehicle's or .ceweapon's: port/common/content/game/addons.c):
+Halo PC's as GulchCE's Custom Edition loader leaves them, its conversions
+made (the shaders' types the Xbox's), but for their gbxmodels, which
+ce_models.c converts as the add-on loads */
+struct tag_schema_layout const tag_schema_addon_layout =
+{
+	"add-on",
+	tag_schema_pc_group_lists,
+	tag_schema_pc_group_aliases,
+	PC_TAG_CACHE_SIZE,
+	FLAG(_tag_schema_layout_pc_header_bit) |
+		FLAG(_tag_schema_layout_tool_maxima_kept_bit) |
+		FLAG(_tag_schema_layout_file_data_elsewhere_bit) |
+		FLAG(_tag_schema_layout_uncompressed_bsp_vertices_bit) |
+		FLAG(_tag_schema_layout_overlaps_walked_bit)
+};
+
 #endif
